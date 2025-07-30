@@ -1,0 +1,43 @@
+/* Styles for the StatCard component */
+
+.card {
+  background-color: white;
+  padding: 15px;
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #f1f5f9;
+  transition: box-shadow 0.2s, transform 0.2s;
+}
+.card:hover { box-shadow: 0 4px 12px rgba(0,0,0,0.15); }
+
+.card .card-icon {
+  font-size: 16px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: white;
+}
+.card .card-icon.total { background: linear-gradient(135deg, #B79696, #9E8383); }
+.card .card-icon.students { background: linear-gradient(135deg, #231A4A, #144272); }
+.card .card-icon.staff { background: linear-gradient(135deg, #328F68, #28AF2D); }
+.card .card-icon.failed { background: linear-gradient(135deg, #ef4444, #dc2626); }
+
+.card .text h3 {
+  font-size: 13px;
+  color: #64748b;
+  font-weight: 500;
+  margin-bottom: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.card .text p {
+  font-size: 24px;
+  font-weight: 700;
+  color: #1e293b;
+  transition: color 0.3s ease;
+}

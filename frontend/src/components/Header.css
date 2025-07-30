@@ -1,0 +1,87 @@
+/* In frontend/src/components/Header.css */
+
+.top-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1000;
+
+  height: 55px;
+  background: #0A2647 100%;
+  color: white;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 20px;
+}
+
+.top-bar .logo-text { font-weight: 600; font-size: 18px; letter-spacing: 0.5px; }
+.top-bar .user-section { display: flex; align-items: center; gap: 12px; }
+.top-bar .user-profile {
+  width: 35px;
+  height: 35px;
+  background-color: white;
+  border-radius: 50%;
+  color: #1e3a8a;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  cursor: pointer;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+}
+.top-bar .dropdown-btn {
+  border: none;
+  color: #1e3a8a;
+  padding: 6px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+}
+.top-bar .dropdown-btn:hover { background-color: #f1f5f9; }
+
+.user-section {
+  position: relative;
+}
+
+
+.dropdown-menu {
+  position: absolute;
+  top: 50px;
+  right: 0;
+  background-color: white;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  border: 1px solid #e2e8f0;
+  width: 160px;
+  z-index: 1100;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Styles for individual items within the dropdown */
+.dropdown-item {
+  background-color: transparent;
+  border: none;
+  padding: 12px 16px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font-size: 14px;
+  color: #334155;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dropdown-item:hover {
+  background-color: #f1f5f9;
+}
+
+.dropdown-item .fas {
+  width: 16px; /* Helps align text */
+  text-align: center;
+  color: #64748b;
+}

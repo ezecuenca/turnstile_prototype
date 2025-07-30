@@ -1,0 +1,100 @@
+/* Styles for the AnalyticsDashboard component */
+
+.main-content {
+  display: flex;
+  flex-direction: column;
+  flex-grow: 1;
+  padding: 20px;
+  overflow-y: auto;
+  background-color: #f8fafc;
+  margin-top: 55px;
+}
+
+.analytics-header {
+  margin-bottom: 20px;
+  flex-shrink: 0;
+}
+
+.analytics-header-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 12px;
+  margin-bottom: 12px;
+}
+.analytics-header h1 {
+  font-size: 28px;
+  font-weight: 700;
+  color: #1e293b;
+  letter-spacing: -0.5px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  color: #64748b;
+}
+
+.timestamp {
+  font-size: 17px;
+  color: #64748b;
+  text-align: right;
+}
+
+.timestamp-wrapper {
+  display: flex;
+  justify-content: flex-end; /* Aligns the group to the right */
+  align-items: center;      /* Vertically aligns the icon and text */
+  gap: 8px;                 /* Creates space between the icon and text */
+  font-size: 17px;
+  color: #64748b;
+}
+
+.stat-cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 15px;
+  margin-bottom: 20px;
+  flex-shrink: 0;
+}
+
+.result-section {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  flex-grow: 1;
+}
+
+.result-area {
+  background-color: #e2e8f0;
+  padding: 30px;
+  border-radius: 10px;
+  width: 1600px;
+  height: 320px;
+  margin-top: 65px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 20px;
+  border: 1px solid #cbd5e1;
+  flex-grow: 1;
+}
+
+/* --- NEW STYLE RULE ADDED FOR THE EXPORT BUTTON --- */
+.icon-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 8px;
+  border-radius: 6px;
+  font-size: 20px;
+  color: #64748b;
+  transition: background-color 0.2s;
+}
+
+.icon-btn:hover {
+  background-color: #f1f5f9;
+}

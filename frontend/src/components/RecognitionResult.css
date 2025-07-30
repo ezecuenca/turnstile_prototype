@@ -1,0 +1,68 @@
+/* Styles for the RecognitionResult component */
+
+.result-status {
+  font-size: 38px;
+  font-weight: 650;
+  letter-spacing: 0.5px;
+  text-align: center;
+  margin-bottom: 1px;
+  transform: translateY(-99px);
+}
+
+.result-status.success {
+  color: #28AF2D;
+}
+
+.student-box {
+  width: 650px;
+  height: 700px;
+  background-color: white;
+  padding: 25px;
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+  width: 260px;
+  text-align: left;
+  border: 1px solid #e5e7eb;
+  transform: translateY(-38px);
+}
+
+.student-box img {
+  width: 100%;
+  height: 140px;
+  border-radius: 6px;
+  object-fit: cover;
+  margin-bottom: 18px;
+  border: 2px solid #e5e7eb;
+}
+
+.student-box p {
+  margin: 6px 0;
+}
+
+.student-box .name {
+  font-weight: 600;
+  font-size: 16px;
+  color: #1f2937;
+  margin-bottom: 4px;
+}
+
+.student-box .id-no {
+  color: #6b7280;
+  font-size: 15px;
+  font-weight: 400;
+  margin-bottom: 10px;
+}
+
+.student-box .success-text {
+  color: #10b981;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.5px;
+  margin-bottom: 10px;
+}
+
+.student-box .time {
+  font-size: 13px;
+  color: #9ca3af;
+  font-weight: 400;
+}
