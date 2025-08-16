@@ -32,4 +32,12 @@ class AttendanceLog(Base):
     time_in = Column(DateTime, default=datetime.datetime.now, nullable=False)
     time_out = Column(DateTime, nullable=True)
 
-    user = relationship("User", back_populates="logs")  # <--- CHANGED from "person" to "user"
+    user = relationship("User", back_populates="logs")
+
+class Admin(Base):
+    __tablename__ = 'admins'
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(50), unique=True, index=True, nullable=False)
+    email = Column(String(100), unique=True, index=True, nullable=False)
+    hashed_password = Column(String(255), nullable=False)

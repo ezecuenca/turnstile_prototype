@@ -1,33 +1,47 @@
+// FILE: src/components/Header.js
+
 import React, { useState, useEffect, useRef } from 'react';
-import './Header.css';
+import './Header.css'; // This now correctly uses your existing CSS file
 
-function Header() {
-  // 1. State to manage dropdown visibility
+// The component receives the onLogout function from its parent (Dashboard.js)
+function Header({ onLogout }) {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
-  const dropdownRef = useRef(null); // Ref to detect clicks outside
+  const dropdownRef = useRef(null); // Used to detect clicks outside the dropdown
 
-  // 2. Function to toggle the dropdown
+  // Toggles the dropdown menu's visibility
   const toggleDropdown = () => {
     setIsDropdownOpen(!isDropdownOpen);
   };
 
-  // 3. Function to handle logout
+  // Handles the logout process
   const handleLogout = () => {
-    console.log("Logout clicked!");
-    // In a real app, you would add logout logic here (e.g., clear tokens, redirect)
-    setIsDropdownOpen(false); // Close dropdown after action
+    // 1. Show a confirmation dialog to the user
+    const isConfirmed = window.confirm("Are you sure you want to log out?");
+
+    // 2. If the user clicks "OK", proceed
+    if (isConfirmed) {
+      console.log("Logout confirmed!");
+      // 3. Call the onLogout function passed from App.js
+      onLogout();
+    } else {
+      console.log("Logout cancelled.");
+    }
+
+    // Always close the dropdown after an action
+    setIsDropdownOpen(false);
   };
 
-  // 4. Effect to close dropdown if clicked outside
+  // This effect hook handles closing the dropdown when clicking outside of it
   useEffect(() => {
     const handleClickOutside = (event) => {
+      // Check if the click is outside the user-section div
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setIsDropdownOpen(false);
       }
     };
-    // Add event listener when the component mounts
+    // Add the event listener when the component mounts
     document.addEventListener("mousedown", handleClickOutside);
-    // Remove event listener on cleanup
+    // Clean up the event listener when the component unmounts
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
     };
@@ -35,25 +49,24 @@ function Header() {
 
 
   return (
+    // This JSX now uses your exact class names: 'top-bar', 'logo-text', etc.
     <div className="top-bar">
       <div className="logo-text">LOGO</div>
 
-      {/* The user section now needs a ref for the click-outside-to-close logic */}
       <div className="user-section" ref={dropdownRef}>
-        <div className="user-profile"><i className="fas fa-user"></i></div>
-        {/* The button now triggers our toggle function */}
+        <div className="user-profile">
+            <i className="fas fa-user"></i>
+        </div>
         <button className="dropdown-btn" onClick={toggleDropdown}>
           ▼
         </button>
 
-        {/* 5. Conditionally render the dropdown menu */}
+        {/* The dropdown menu is only rendered if isDropdownOpen is true */}
         {isDropdownOpen && (
           <div className="dropdown-menu">
             <button className="dropdown-item" onClick={handleLogout}>
               <i className="fas fa-sign-out-alt"></i> Logout
             </button>
-            {/* You could add more items here if needed */}
-            {/* <button className="dropdown-item">Settings</button> */}
           </div>
         )}
       </div>

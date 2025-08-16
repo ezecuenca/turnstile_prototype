@@ -1,88 +1,57 @@
-// FILE: src/App.js (FINAL, CORRECTED VERSION)
+// FILE: src/App.js (FINAL, CORRECTED ROUTING)
 
-import { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import './App.css';
-import Sidebar from './components/Sidebar';
-import Header from './components/Header';
-import AnalyticsDashboard from './components/AnalyticsDashboard';
+
+import Login from './components/Login';
+import Dashboard from './components/Dashboard';
+
+// This is a special component that manages the "logged in" view
+function PrivateOutlet() {
+  const isAuthenticated = !!localStorage.getItem('accessToken');
+  const navigate = useNavigate();
+
+  const handleLogout = () => {
+    localStorage.removeItem('accessToken');
+    // After logging out, navigate back to the login page
+    navigate('/login');
+  };
+
+  // If the user is authenticated, show the Dashboard.
+  // Otherwise, redirect them to the login page.
+  return isAuthenticated ? <Dashboard onLogout={handleLogout} /> : <Navigate to="/login" />;
+}
+
 
 function App() {
-  const [stats, setStats] = useState({
-    total_entries: 0,
-    students_entered: 0,
-    staff_entered: 0,
-    failed_scans: 0,
-  });
-  const [recognition, setRecognition] = useState(null);
-  const [dateTime, setDateTime] = useState(new Date().toLocaleString());
-
-  const ws = useRef(null);
-  const recognitionTimer = useRef(null);
-
-  useEffect(() => {
-    // This logic ensures only one connection is ever made.
-    if (ws.current) {
-      return;
-    }
-
-    ws.current = new WebSocket("ws://localhost:8000/ws");
-
-    ws.current.onopen = () => console.log("WebSocket connection established by App.js.");
-
-    ws.current.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data.stats) {
-          setStats(data.stats);
-        }
-        if (data.latest_scan) {
-          if (recognitionTimer.current) {
-            clearTimeout(recognitionTimer.current);
-          }
-          setRecognition(data.latest_scan);
-          recognitionTimer.current = setTimeout(() => {
-            setRecognition(null);
-          }, 4000);
-        }
-      } catch (error) {
-        console.error('Error processing message in App.js:', error);
-      }
-    };
-
-    ws.current.onerror = (error) => console.error('WebSocket error in App.js:', error);
-    ws.current.onclose = () => {
-      console.log('WebSocket connection closed.');
-      ws.current = null; // Clear the ref on close
-    };
-
-    const intervalId = setInterval(() => setDateTime(new Date().toLocaleString()), 1000);
-
-    // Cleanup function
-    return () => {
-      clearInterval(intervalId);
-      if (ws.current && ws.current.readyState === WebSocket.OPEN) {
-        ws.current.close();
-      }
-      if (recognitionTimer.current) {
-        clearTimeout(recognitionTimer.current);
-      }
-    };
-  }, []);
-
   return (
-    <div className="app-wrapper">
-      <Sidebar />
-      <div className="main-container">
-        <Header />
-        {/* Pass all state down as props */}
-        <AnalyticsDashboard
-          stats={stats}
-          recognition={recognition}
-          dateTime={dateTime}
-        />
-      </div>
-    </div>
+    <Router>
+      <Routes>
+        {/* Route 1: The Login Page */}
+        {/* We need to allow the user to navigate away from login after success */}
+        <Route path="/login" element={<LoginWithNavigation />} />
+
+        {/* Route 2: The Main Dashboard (Protected) */}
+        {/* This route will handle the logic of showing the dashboard or redirecting */}
+        <Route path="/" element={<PrivateOutlet />} />
+
+        {/* Route 3: Catch-all */}
+        {/* If user types any other URL, redirect them to the main page */}
+        <Route path="*" element={<Navigate to="/" />} />
+      </Routes>
+    </Router>
   );
+}
+
+// Helper component to allow Login.js to navigate
+function LoginWithNavigation() {
+    const navigate = useNavigate();
+    const handleLoginSuccess = () => {
+        // On successful login, navigate to the main dashboard page
+        navigate('/');
+    };
+    return <Login onLoginSuccess={handleLoginSuccess} />;
 }
 
 export default App;

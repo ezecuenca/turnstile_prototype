@@ -12,10 +12,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from datetime import date, datetime
+from datetime import date, datetime, timedelta  # <--- ADD timedelta HERE
 import traceback
 import io
 import csv
+
+# === ADD THESE IMPORTS FOR LOGIN FUNCTIONALITY ===
+from fastapi import HTTPException, status
+from fastapi.security import OAuth2PasswordRequestForm
+import schemas
+import auth
+# =================================================
 
 import models
 from database import SessionLocal, engine
@@ -86,6 +93,33 @@ def export_logs_as_csv(db: Session = Depends(get_db)):
     return StreamingResponse(stream, headers=headers, media_type="text/csv")
 
 
+# ========================================================================
+# === NEW CODE ADDED HERE FOR LOGIN, YOUR EXISTING CODE IS UNCHANGED ===
+# ========================================================================
+@app.post("/token", response_model=schemas.Token)
+async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    # Find the admin by username
+    admin = db.query(models.Admin).filter(models.Admin.username == form_data.username).first()
+
+    # Check if admin exists and the password is correct
+    if not admin or not auth.verify_password(form_data.password, admin.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # If successful, create and return a JWT access token
+    access_token_expires = timedelta(minutes=auth.ACCESS_TOKEN_EXPIRE_MINUTES)
+    access_token = auth.create_access_token(
+        data={"sub": admin.username}, expires_delta=access_token_expires
+    )
+    return {"access_token": access_token, "token_type": "bearer"}
+
+
+# ========================================================================
+
+
 # --- Real-Time Recognition Logic ---
 def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSocket, db: Session,
                               distance_threshold: float):
@@ -139,9 +173,19 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
                             db.commit();
                             status_message = "Time In";
                             log_time = new_log.time_in.strftime("%I:%M:%S %p")
-                        latest_scan_data = {"full_name": user.full_name, "image_path": user.image_path,
-                                            "role": user.role.value, "department": user.department,
-                                            "status": status_message, "log_time": log_time}
+
+                        # ==========================================================
+                        # === ONLY CHANGE IS HERE: ADDED "id_no": user.id_no,   ===
+                        # ==========================================================
+                        latest_scan_data = {
+                            "full_name": user.full_name,
+                            "id_no": user.id_no,
+                            "image_path": user.image_path,
+                            "role": user.role.value,
+                            "department": user.department,
+                            "status": status_message,
+                            "log_time": log_time
+                        }
 
             # --- FINAL, SIMPLIFIED ANALYTICS LOGIC ---
             today = date.today()

@@ -46,6 +46,13 @@
   margin-bottom: 4px;
 }
 
+.student-box .department {
+  font-size: 0.9em; /* Slightly smaller than the name */
+  color: #888;     /* A softer, gray color */
+  margin-top: -8px; /* Reduce the space below the name */
+  margin-bottom: 10px;
+}
+
 .student-box .id-no {
   color: #6b7280;
   font-size: 15px;
