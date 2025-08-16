@@ -1,0 +1,35 @@
+# We now import Base directly from the database.py file since they are in the same folder.
+from database import Base
+from sqlalchemy import Column, Integer, String, DateTime, Enum as SQLAlchemyEnum, ForeignKey, Date
+from sqlalchemy.orm import relationship
+import datetime
+from enum import Enum
+
+
+class RoleEnum(Enum):
+    student = "student"
+    staff = "staff"
+
+
+class User(Base):  # <--- RENAMED from Person to User
+    __tablename__ = "users"  # <--- CHANGED from "people" to "users"
+    id = Column(Integer, primary_key=True, index=True)
+    folder_name = Column(String(50), unique=True, index=True, nullable=False)
+    full_name = Column(String(100), nullable=False)
+    id_no = Column(String(50), unique=True, nullable=False)
+    role = Column(SQLAlchemyEnum(RoleEnum), nullable=False)
+    department = Column(String(100), nullable=False)
+    image_path = Column(String(255), nullable=False)
+
+    logs = relationship("AttendanceLog", back_populates="user")  # <--- CHANGED from "person" to "user"
+
+
+class AttendanceLog(Base):
+    __tablename__ = "attendance_logs"
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)  # <--- CHANGED from person_id and "people.id"
+    log_date = Column(Date, default=datetime.date.today, nullable=False)
+    time_in = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    time_out = Column(DateTime, nullable=True)
+
+    user = relationship("User", back_populates="logs")  # <--- CHANGED from "person" to "user"

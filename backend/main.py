@@ -1,78 +1,36 @@
+# backend/main.py
+
+import sys
+import os
 import asyncio
 import cv2
-from datetime import datetime
-from fastapi import FastAPI, WebSocket, Request
-from fastapi.middleware.cors import CORSMiddleware
-# --- DELETED HTMLResponse and Jinja2Templates imports ---
+from fastapi import FastAPI, WebSocket, Request, Depends
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware  # <-- IMPORT CORS
 from PIL import Image
+from sqlalchemy.orm import Session
+from datetime import date, datetime
 
-# Import your existing face recognition system
+# --- Direct Imports ---
+# Since all .py files are in the same 'backend' folder, we can import them directly.
+import models
+from database import SessionLocal, engine
 from Project import FaceRecognitionSystem
 
-# --- 1. SETUP & DATA ---
-STUDENT_DATA = {
-    "Patricia": {
-        "full_name": "Patricia Wannie",
-        "id_no": "2024-00123",
-        "image_path": "/static/images/patricia.jpg",
-        "type": "student"
-    },
-    "Anne Hathaway": {
-        "full_name": "Anne Hathaway",
-        "id_no": "2024-00789",
-        "image_path": "/static/images/anne.jpg",
-        "type": "staff"
-    }
-}
-
-
-# --- 2. ANALYTICS TRACKING ---
-class AnalyticsTracker:
-    # ... (This class is correct and unchanged)
-    def __init__(self):
-        self.total_entries = 0
-        self.students_entered = 0
-        self.staff_entered = 0
-        self.failed_scans = 0
-        self.recognized_people = set()
-
-    def add_recognition(self, person_name):
-        if person_name not in self.recognized_people:
-            self.recognized_people.add(person_name)
-            self.total_entries += 1
-            person_data = STUDENT_DATA.get(person_name)
-            if person_data:
-                if person_data["type"] == "student":
-                    self.students_entered += 1
-                elif person_data["type"] == "staff":
-                    self.staff_entered += 1
-
-    def add_failed_scan(self):
-        self.failed_scans += 1
-
-    def get_stats(self):
-        return {
-            "total_entries": self.total_entries,
-            "students_entered": self.students_entered,
-            "staff_entered": self.staff_entered,
-            "failed_scans": self.failed_scans
-        }
-
-    def reset_stats(self):
-        self.total_entries = 0
-        self.students_entered = 0
-        self.staff_entered = 0
-        self.failed_scans = 0
-        self.recognized_people.clear()
-
-# Initialize analytics tracker
-analytics = AnalyticsTracker()
+# Create database tables if they don't exist
+models.Base.metadata.create_all(bind=engine)
 
 app = FastAPI()
 
-# --- CORRECT: This is needed for React support ---
-origins = ["http://localhost:3000"]
+# --- 1. ADD CORS MIDDLEWARE ---
+# This is crucial for allowing your React app (running on localhost:3000)
+# to communicate with your FastAPI backend (running on localhost:8000).
+origins = [
+    "http://localhost:3000",
+]
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
@@ -81,120 +39,161 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# --- CORRECT: This serves the images to your React frontend ---
+# --- Paths for Static Files and Templates ---
 app.mount("/static", StaticFiles(directory="static"), name="static")
+# This assumes your 'templates' folder for index.html is in the 'backend' folder.
+# If it's outside, use Jinja2Templates(directory="../templates")
+templates = Jinja2Templates(directory="templates")
 
-# --- DELETED: The Jinja2Templates line is gone ---
 
+# --- DATABASE DEPENDENCY ---
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+# --- INITIALIZE THE FACE RECOGNITION SYSTEM ---
 print("Initializing Face Recognition System...")
 face_system = FaceRecognitionSystem()
+# 'database' (for training images) is in the same directory as main.py
 face_system.build_database('database')
 print("System Initialized.")
 
 
-# --- 3. API ENDPOINTS ---
-
-# --- DELETED: The @app.get("/") endpoint is gone ---
-
-
-@app.get("/api/stats")
-async def get_analytics():
-    """API endpoint to get current analytics"""
-    return analytics.get_stats()
+# --- WEBSITE ENDPOINTS (Optional, good for testing) ---
+@app.get("/", response_class=HTMLResponse)
+async def read_root(request: Request):
+    """Serves a basic HTML page, not directly used by React but good for testing."""
+    return templates.TemplateResponse("index.html", {"request": request})
 
 
-# --- 4. WEBSOCKET WITH DYNAMIC ANALYTICS ---
+# --- 2. UPDATED WEBSOCKET ENDPOINT ---
 @app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket):
-    # ... (The entire WebSocket function is correct and unchanged)
+async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)):
+    """Handles the real-time face recognition and sends log updates to the React frontend."""
     await websocket.accept()
-    print("Client connected. Starting face recognition...")
-    await websocket.send_json({"type": "analytics_update", "data": analytics.get_stats()})
+    print("Client connected via WebSocket. Starting face recognition...")
+
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
         print("Error: Could not open video stream.")
         await websocket.close(code=1011, reason="Could not open camera.")
         return
+
     distance_threshold = 1.0
-    detection_cooldown = asyncio.Event()
-    detection_cooldown.set()
-    show_scan_failed_until = 0.0
-    async def cooldown_timer():
-        await asyncio.sleep(5)
-        detection_cooldown.set()
+
     try:
         while True:
             ret, frame = cap.read()
-            if not ret: break
-            if detection_cooldown.is_set():
-                results = face_system.detector(frame)
-                frame_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-                detected_person = None
-                unknown_detected = False
-                for detection in results[0].boxes.data.tolist():
-                    x1, y1, x2, y2, _, _ = detection
-                    face_image = frame_pil.crop((int(x1), int(y1), int(x2), int(y2)))
-                    current_embedding = face_system._get_embedding(face_image)
-                    if current_embedding is not None:
-                        min_dist, identity = min(((current_embedding - known_embedding).norm().item(), name) for name, known_embedding in face_system.known_face_embeddings.items())
-                        if min_dist < distance_threshold:
-                            detected_person = identity
-                            cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 0), 2)
-                            cv2.putText(frame, identity, (int(x1), int(y1) - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2)
-                        else:
-                            unknown_detected = True
-                            cv2.rectangle(frame, (int(x1), int(y1)), (int(x2), int(y2)), (0, 0, 255), 2)
-                            cv2.putText(frame, "Unknown", (int(x1), int(y1) - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 255), 2)
-                if detected_person:
-                    print(f"Detected {detected_person}. Updating analytics and sending data.")
-                    analytics.add_recognition(detected_person)
-                    student_info = STUDENT_DATA.get(detected_person)
-                    if student_info:
-                        await websocket.send_json({"type": "recognition", "data": student_info})
+            if not ret:
+                print("Failed to grab frame, exiting.")
+                break
+
+            # --- Face Detection and Recognition Loop ---
+            results = face_system.detector(frame, verbose=False)  # verbose=False for cleaner logs
+            frame_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            detected_user_folder = None
+            min_dist_found = float('inf')
+
+            for detection in results[0].boxes.data.tolist():
+                x1, y1, x2, y2, _, _ = detection
+                face_image = frame_pil.crop((int(x1), int(y1), int(x2), int(y2)))
+                current_embedding = face_system._get_embedding(face_image)
+
+                if current_embedding is not None:
+                    # Compare with all known faces
+                    for name, known_embedding in face_system.known_face_embeddings.items():
+                        dist = (current_embedding - known_embedding).norm().item()
+                        if dist < min_dist_found:
+                            min_dist_found = dist
+                            detected_user_folder = name if dist < distance_threshold else None
+
+            # --- Database Logic and Data Sending ---
+            latest_scan_data = None  # Holds the data for the most recently scanned person
+
+            if detected_user_folder:
+                user = db.query(models.User).filter(models.User.folder_name == detected_user_folder).first()
+
+                if user:
+                    today = date.today()
+                    # Check for an existing log for this user today with NO time_out
+                    log_entry = db.query(models.AttendanceLog).filter(
+                        models.AttendanceLog.user_id == user.id,
+                        models.AttendanceLog.log_date == today,
+                        models.AttendanceLog.time_out == None
+                    ).first()
+
+                    if log_entry:
+                        # This is a TIME-OUT scan
+                        log_entry.time_out = datetime.now()
+                        print(f"Logging TIME-OUT for {user.full_name}")
                     else:
-                        await websocket.send_json({"type": "unknown"})
-                    await websocket.send_json({"type": "analytics_update", "data": analytics.get_stats()})
-                    detection_cooldown.clear()
-                    asyncio.create_task(cooldown_timer())
-                elif unknown_detected:
-                    print("Unknown person detected. Displaying message on webcam.")
-                    show_scan_failed_until = asyncio.get_event_loop().time() + 3.0
-                    await websocket.send_json({"type": "unknown"})
-                    await websocket.send_json({"type": "analytics_update", "data": analytics.get_stats()})
-                    detection_cooldown.clear()
-                    asyncio.create_task(cooldown_timer())
-            if asyncio.get_event_loop().time() < show_scan_failed_until:
-                text1, font1, font_scale1, thickness1 = "SCAN FAILED", cv2.FONT_HERSHEY_SIMPLEX, 1.5, 2
-                text2, font2, font_scale2, thickness2 = "Please try again", cv2.FONT_HERSHEY_SIMPLEX, 1.0, 2
-                text_size1, _ = cv2.getTextSize(text1, font1, font_scale1, thickness1)
-                text_size2, _ = cv2.getTextSize(text2, font2, font_scale2, thickness2)
-                frame_width = frame.shape[1]
-                text1_x, text1_y = (frame_width - text_size1[0]) // 2, 50
-                text2_x, text2_y = (frame_width - text_size2[0]) // 2, text1_y + text_size1[1] + 15
-                max_text_width = max(text_size1[0], text_size2[0])
-                rect_x1, rect_y1 = (frame_width - max_text_width) // 2 - 15, text1_y - text_size1[1] - 10
-                rect_x2, rect_y2 = rect_x1 + max_text_width + 30, text2_y + 15
-                cv2.rectangle(frame, (rect_x1, rect_y1), (rect_x2, rect_y2), (0, 0, 255), -1)
-                cv2.putText(frame, text1, (text1_x, text1_y), font1, font_scale1, (255, 255, 255), thickness1)
-                cv2.putText(frame, text2, (text2_x, text2_y), font2, font_scale2, (255, 255, 255), thickness2)
-            cv2.imshow('Live Scan - Press Q in this window to Stop', frame)
-            if cv2.waitKey(1) & 0xFF == ord('q'): break
+                        # This is a new TIME-IN scan
+                        log_entry = models.AttendanceLog(user_id=user.id)
+                        db.add(log_entry)
+                        print(f"Logging TIME-IN for {user.full_name}")
+
+                    db.commit()
+
+                    # Prepare the data for the recognized user
+                    latest_scan_data = {
+                        "id_no": user.id_no,
+                        "full_name": user.full_name,
+                        "image_path": user.image_path,  # e.g., "/static/images/user1.jpg"
+                        "role": user.role.value,
+                        "department": user.department,
+                    }
+
+                    # Cooldown period to prevent the same person from being scanned repeatedly
+                    await asyncio.sleep(5)
+
+            # --- ALWAYS calculate and send stats, even if no one was detected ---
+            today = date.today()
+            total_entries_query = db.query(models.AttendanceLog).filter(models.AttendanceLog.log_date == today)
+
+            total_entries = total_entries_query.count()
+
+            students_entered = total_entries_query.join(models.User).filter(
+                models.User.role == 'Student'
+            ).count()
+
+            staff_entered = total_entries_query.join(models.User).filter(
+                models.User.role == 'Staff'
+            ).count()
+
+            # Prepare the final JSON payload in the format the frontend expects
+            payload = {
+                "stats": {
+                    "total_entries": total_entries,
+                    "students_entered": students_entered,
+                    "staff_entered": staff_entered,
+                    "failed_scans": 0  # Placeholder: Implement logic for this if needed
+                },
+                "latest_scan": latest_scan_data  # This will be the user dict or null
+            }
+
+            # Send the complete payload to the frontend
+            await websocket.send_json(payload)
+
+            # --- Display the live feed on the server machine (for debugging) ---
+            cv2.imshow('Live Scan - Press Q to Stop', frame)
+            if cv2.waitKey(1) & 0xFF == ord('q'):
+                break
+
+            # Brief pause to prevent the loop from running too fast
             await asyncio.sleep(0.01)
+
     except Exception as e:
-        print(f"An error occurred: {e}")
+        print(f"An error occurred in WebSocket connection: {e}")
     finally:
         cap.release()
         cv2.destroyAllWindows()
         await websocket.close()
-        print("Connection closed, camera released.")
+        print("WebSocket connection closed, camera released.")
 
-# --- 5. ADDITIONAL UTILITY ENDPOINTS ---
-@app.get("/api/recognized-people")
-async def get_recognized_people():
-    """Get list of people recognized in current session"""
-    return {"recognized_people": list(analytics.recognized_people)}
-
-
-if __name__ == "__main__":
-    import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+# --- To run the server ---
+# Open a terminal in the 'backend' folder, activate venv, and run:
+# uvicorn main:app --reload

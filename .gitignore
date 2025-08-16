@@ -1,0 +1,17 @@
+# Python virtual environment
+.venv/
+venv/
+*.pyc
+__pycache__/
+
+# Node.js dependencies
+frontend/node_modules/
+node_modules/
+
+# IDE and OS files
+.idea/
+.DS_Store
+
+# Build artifacts
+frontend/build/
+dist/
