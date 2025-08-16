@@ -2,11 +2,12 @@ import cv2
 import os
 import torch
 from PIL import Image
-from ultralytics import YOLO  # We need this for the detector
+from ultralytics import YOLO
 from facenet_pytorch import InceptionResnetV1  # We need this for the recognizer
 from torchvision import transforms  # Needed for image pre-processing
 
 
+# --- The Complete Face Recognition System Class ---
 # --- The Complete Face Recognition System Class ---
 class FaceRecognitionSystem:
     """
@@ -34,7 +35,7 @@ class FaceRecognitionSystem:
         self.known_face_embeddings = {}
         self.known_face_names = []
 
-    def _get_embedding(self, face_image):
+    def get_embedding(self, face_image):
         """
         Helper function to get a facial embedding from a cropped PIL image.
         """
@@ -69,14 +70,14 @@ class FaceRecognitionSystem:
                     image_path = os.path.join(person_folder, image_name)
                     try:
                         image = Image.open(image_path).convert('RGB')
-                        embedding = self._get_embedding(image)
+                        embedding = self.get_embedding(image)
                         if embedding is not None:
                             embeddings.append(embedding)
                     except Exception as e:
                         print(f"Warning: Could not process image {image_path}. Error: {e}")
 
                 if embeddings:
-                    avg_embedding = torch.cat(embeddings).mean(axis=0, keepdim=True)
+                    avg_embedding = torch.cat(embeddings).mean(dim=0, keepdim=True)
                     self.known_face_embeddings[person_name] = avg_embedding
                     print(f"  - Encoded {person_name} successfully.")
 
@@ -111,7 +112,7 @@ class FaceRecognitionSystem:
                 face_image = frame_pil.crop((int(x1), int(y1), int(x2), int(y2)))
 
                 # Get the facial "fingerprint" for the detected face
-                current_embedding = self._get_embedding(face_image)
+                current_embedding = self.get_embedding(face_image)
 
                 if current_embedding is not None:
                     min_dist = float('inf')

@@ -1,93 +1,37 @@
-// src/components/AnalyticsDashboard.js
+// FILE: src/components/AnalyticsDashboard.js (DEFINITIVE VERSION - FINAL FIX)
 
-import React, { useState, useEffect } from 'react'; // Import useState and useEffect
+import React from 'react';
 import StatCard from './StatCard';
 import RecognitionResult from './RecognitionResult';
 import './AnalyticsDashboard.css';
 
-// This is the component that will now manage its own state
-function AnalyticsDashboard() {
-  // --- STATE MANAGEMENT ---
-  // State for the statistics (counts of entries, students, etc.)
-  const [stats, setStats] = useState({
-    total_entries: 0,
-    students_entered: 0,
-    staff_entered: 0,
-    failed_scans: 0,
-  });
+function AnalyticsDashboard({ stats, recognition, dateTime }) {
 
-  // State for the most recent successful recognition event
-  const [recognition, setRecognition] = useState(null);
-
-  // State for the current date and time
-  const [dateTime, setDateTime] = useState(new Date().toLocaleString());
-
-  // --- WEBSOCKET CONNECTION LOGIC ---
-  useEffect(() => {
-    // This effect runs once when the component is first rendered
-    const ws = new WebSocket('ws://localhost:8000/ws');
-
-    ws.onopen = () => {
-      console.log('Successfully connected to WebSocket server.');
-    };
-
-    ws.onmessage = (event) => {
-      // This function is triggered every time the backend sends data
-      try {
-        const data = JSON.parse(event.data);
-        console.log("Received data from backend:", data);
-
-        // --- UPDATE RECOGNITION STATE ---
-        // Assuming the backend sends the most recent scan as the first item
-        if (data.latest_scan) {
-          setRecognition(data.latest_scan);
-        } else {
-            // If no one is recognized, clear the previous result
-            setRecognition(null);
-        }
-
-        // --- UPDATE STATS STATE ---
-        if (data.stats) {
-          setStats(data.stats);
-        }
-
-      } catch (error) {
-        console.error('Error processing message from backend:', error);
-      }
-    };
-
-    ws.onclose = () => {
-      console.log('WebSocket connection closed.');
-    };
-
-    ws.onerror = (error) => {
-      console.error('WebSocket error:', error);
-    };
-
-    // --- REAL-TIME CLOCK ---
-    const timer = setInterval(() => {
-        setDateTime(new Date().toLocaleString());
-    }, 1000);
-
-
-    // --- CLEANUP ---
-    // This function runs when the component is removed from the screen
-    return () => {
-      ws.close(); // Close the WebSocket connection
-      clearInterval(timer); // Stop the clock timer
-    };
-  }, []); // The empty dependency array [] ensures this effect runs only once
-
-
-  const onExport = () => {
-    // Add your export logic here
+  const onExport = async () => {
     console.log("Export button clicked!");
+    try {
+      const response = await fetch('http://localhost:8000/export/csv');
+      if (!response.ok) throw new Error(`Server responded with status: ${response.status}`);
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.style.display = 'none';
+      a.href = url;
+      const filename = `attendance_log_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.setAttribute('download', filename);
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (error) {
+      console.error("Failed to download the file:", error);
+      alert("Error: Could not download the audit log.");
+    }
   };
 
-  // --- RENDER THE COMPONENT ---
   return (
     <div className="main-content">
-      <div className="analytics-header">
+       <div className="analytics-header">
         <div className="analytics-header-top">
           <h1>ANALYTICS</h1>
           <div className="actions">
@@ -103,15 +47,19 @@ function AnalyticsDashboard() {
       </div>
 
       <div className="stat-cards">
-        <StatCard icon="fa-clipboard-list" title="Total Entries" value={stats.total_entries} type="total" />
-        <StatCard icon="fa-user-graduate" title="Total Students Entered" value={stats.students_entered} type="students" />
-        <StatCard icon="fa-users" title="Total Staffs Entered" value={stats.staff_entered} type="staff" />
-        <StatCard icon="fa-times-circle" title="Failed Scans" value={stats.failed_scans} type="failed" />
+        <StatCard icon="fa-clipboard-list" title="TOTAL ENTRIES" value={stats.total_entries ?? 0} type="total" />
+
+        {/* CORRECTED: Now uses stats.students_entered */}
+        <StatCard icon="fa-user-graduate" title="TOTAL STUDENTS ENTERED" value={stats.students_entered ?? 0} type="students" />
+
+        {/* CORRECTED: Now uses stats.staff_entered */}
+        <StatCard icon="fa-users" title="TOTAL STAFFS ENTERED" value={stats.staff_entered ?? 0} type="staff" />
+
+        <StatCard icon="fa-times-circle" title="FAILED SCANS" value={0} type="failed" />
       </div>
 
       <div className="result-section">
         <div className="result-area">
-          {/* Now pass the state to the child component */}
           {recognition ? (
              <RecognitionResult recognition={recognition} />
           ) : (

@@ -1,13 +1,12 @@
-import { useState, useEffect } from 'react';
-import './App.css'; // Imports the main layout styles
+// FILE: src/App.js (FINAL, CORRECTED VERSION)
 
-// Import all our components
+import { useState, useEffect, useRef } from 'react';
+import './App.css';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import AnalyticsDashboard from './components/AnalyticsDashboard';
 
 function App() {
-  // --- STATE MANAGEMENT ---
   const [stats, setStats] = useState({
     total_entries: 0,
     students_entered: 0,
@@ -15,91 +14,70 @@ function App() {
     failed_scans: 0,
   });
   const [recognition, setRecognition] = useState(null);
-  const [dateTime, setDateTime] = useState('');
-  const [auditLog, setAuditLog] = useState([]); // New state to store the log
+  const [dateTime, setDateTime] = useState(new Date().toLocaleString());
 
-  // --- DATA FETCHING & LOGIC ---
+  const ws = useRef(null);
+  const recognitionTimer = useRef(null);
+
   useEffect(() => {
-    // WebSocket Connection
-    const ws = new WebSocket("ws://localhost:8000/ws");
-    ws.onopen = () => console.log("WebSocket connection established.");
-    ws.onmessage = (event) => {
-      const message = JSON.parse(event.data);
-      if (message.type === 'recognition') {
-        const recognitionData = message.data;
-        setRecognition(recognitionData);
-        setTimeout(() => setRecognition(null), 5000);
-
-        // Add the new recognition to our log
-        const newLogEntry = {
-          ...recognitionData,
-          timestamp: new Date().toISOString(),
-        };
-        setAuditLog(prevLog => [...prevLog, newLogEntry]);
-
-      } else if (message.type === 'analytics_update') {
-        setStats(message.data);
-      }
-    };
-    ws.onerror = (error) => console.error('WebSocket error:', error);
-    ws.onclose = () => console.log('WebSocket connection closed');
-
-    // Date/Time updater
-    const updateDateTime = () => {
-      const now = new Date();
-      const time = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', hour12: true });
-      const date = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-      setDateTime(`${time} ${date}`);
-    };
-    updateDateTime();
-    const intervalId = setInterval(updateDateTime, 60000);
-
-    // Cleanup function
-    return () => {
-      ws.close();
-      clearInterval(intervalId);
-    };
-  }, []);
-
-  // --- EXPORT FUNCTION ---
-  const handleExport = () => {
-    if (auditLog.length === 0) {
-      alert("No log data to export.");
+    // This logic ensures only one connection is ever made.
+    if (ws.current) {
       return;
     }
 
-    const headers = ['Timestamp', 'Full Name', 'ID No', 'Type'];
-    const csvRows = auditLog.map(log => {
-      const timestamp = new Date(log.timestamp).toLocaleString();
-      const name = `"${log.full_name}"`; // Use quotes to handle potential commas in names
-      const id = log.id_no;
-      const type = log.type;
-      return [timestamp, name, id, type].join(',');
-    });
+    ws.current = new WebSocket("ws://localhost:8000/ws");
 
-    const csvString = [headers.join(','), ...csvRows].join('\n');
-    const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
+    ws.current.onopen = () => console.log("WebSocket connection established by App.js.");
 
-    const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', 'audit_log.csv');
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
+    ws.current.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.stats) {
+          setStats(data.stats);
+        }
+        if (data.latest_scan) {
+          if (recognitionTimer.current) {
+            clearTimeout(recognitionTimer.current);
+          }
+          setRecognition(data.latest_scan);
+          recognitionTimer.current = setTimeout(() => {
+            setRecognition(null);
+          }, 4000);
+        }
+      } catch (error) {
+        console.error('Error processing message in App.js:', error);
+      }
+    };
 
-  // --- RENDER ---
+    ws.current.onerror = (error) => console.error('WebSocket error in App.js:', error);
+    ws.current.onclose = () => {
+      console.log('WebSocket connection closed.');
+      ws.current = null; // Clear the ref on close
+    };
+
+    const intervalId = setInterval(() => setDateTime(new Date().toLocaleString()), 1000);
+
+    // Cleanup function
+    return () => {
+      clearInterval(intervalId);
+      if (ws.current && ws.current.readyState === WebSocket.OPEN) {
+        ws.current.close();
+      }
+      if (recognitionTimer.current) {
+        clearTimeout(recognitionTimer.current);
+      }
+    };
+  }, []);
+
   return (
     <div className="app-wrapper">
       <Sidebar />
       <div className="main-container">
         <Header />
+        {/* Pass all state down as props */}
         <AnalyticsDashboard
           stats={stats}
           recognition={recognition}
-          onExport={handleExport} // Pass the export function as a prop
           dateTime={dateTime}
         />
       </div>

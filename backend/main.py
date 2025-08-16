@@ -1,52 +1,55 @@
-# backend/main.py
+# FILE: backend/main.py (DEFINITIVE VERSION WITH SIMPLE, CUMULATIVE COUNTS)
 
-import sys
-import os
 import asyncio
 import cv2
+import time
+import threading
 from fastapi import FastAPI, WebSocket, Request, Depends
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
-from fastapi.middleware.cors import CORSMiddleware  # <-- IMPORT CORS
+from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from datetime import date, datetime
+import traceback
+import io
+import csv
 
-# --- Direct Imports ---
-# Since all .py files are in the same 'backend' folder, we can import them directly.
 import models
 from database import SessionLocal, engine
 from Project import FaceRecognitionSystem
 
-# Create database tables if they don't exist
+# --- Database and App Initialization ---
 models.Base.metadata.create_all(bind=engine)
-
 app = FastAPI()
 
-# --- 1. ADD CORS MIDDLEWARE ---
-# This is crucial for allowing your React app (running on localhost:3000)
-# to communicate with your FastAPI backend (running on localhost:8000).
-origins = [
-    "http://localhost:3000",
-]
+# --- Global Shutdown Event ---
+shutdown_event = threading.Event()
 
+
+@app.on_event("startup")
+async def startup_event():
+    print("Application startup...")
+
+
+@app.on_event("shutdown")
+def shutdown_event_handler():
+    print("Application shutdown: Signaling background threads to exit...")
+    shutdown_event.set()
+
+
+# --- CORS, Static Files, Templates, DB Dependency (No changes) ---
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=["http://localhost:3000"],
+    allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
 )
-
-# --- Paths for Static Files and Templates ---
 app.mount("/static", StaticFiles(directory="static"), name="static")
-# This assumes your 'templates' folder for index.html is in the 'backend' folder.
-# If it's outside, use Jinja2Templates(directory="../templates")
 templates = Jinja2Templates(directory="templates")
 
 
-# --- DATABASE DEPENDENCY ---
 def get_db():
     db = SessionLocal()
     try:
@@ -55,145 +58,141 @@ def get_db():
         db.close()
 
 
-# --- INITIALIZE THE FACE RECOGNITION SYSTEM ---
+# --- AI Model Initialization ---
 print("Initializing Face Recognition System...")
 face_system = FaceRecognitionSystem()
-# 'database' (for training images) is in the same directory as main.py
 face_system.build_database('database')
 print("System Initialized.")
 
 
-# --- WEBSITE ENDPOINTS (Optional, good for testing) ---
+# --- Routes (No changes) ---
 @app.get("/", response_class=HTMLResponse)
 async def read_root(request: Request):
-    """Serves a basic HTML page, not directly used by React but good for testing."""
     return templates.TemplateResponse("index.html", {"request": request})
 
 
-# --- 2. UPDATED WEBSOCKET ENDPOINT ---
-@app.websocket("/ws")
-async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)):
-    """Handles the real-time face recognition and sends log updates to the React frontend."""
-    await websocket.accept()
-    print("Client connected via WebSocket. Starting face recognition...")
+@app.get("/export/csv")
+def export_logs_as_csv(db: Session = Depends(get_db)):
+    stream = io.StringIO()
+    writer = csv.writer(stream)
+    writer.writerow(["Log ID", "Full Name", "Role", "Date", "Time In", "Time Out"])
+    logs = db.query(models.AttendanceLog).order_by(models.AttendanceLog.time_in.desc()).all()
+    for log in logs:
+        if log.user: writer.writerow(
+            [log.id, log.user.full_name, log.user.role.value, log.log_date.strftime("%Y-%m-%d"),
+             log.time_in.strftime("%I:%M:%S %p"), log.time_out.strftime("%I:%M:%S %p") if log.time_out else "N/A"])
+    stream.seek(0)
+    headers = {"Content-Disposition": f"attachment; filename=attendance_log_{date.today().strftime('%Y-%m-%d')}.csv"}
+    return StreamingResponse(stream, headers=headers, media_type="text/csv")
 
+
+# --- Real-Time Recognition Logic ---
+def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSocket, db: Session,
+                              distance_threshold: float):
+    asyncio.set_event_loop(loop)
     cap = cv2.VideoCapture(0)
-    if not cap.isOpened():
-        print("Error: Could not open video stream.")
-        await websocket.close(code=1011, reason="Could not open camera.")
-        return
+    if not cap.isOpened(): print("THREAD ERROR: Could not open video stream."); return
 
-    distance_threshold = 1.0
+    print("THREAD INFO: Camera opened. Starting recognition loop.")
+    last_scan_times = {}
+    COOLDOWN_SECONDS = 5
 
-    try:
-        while True:
-            ret, frame = cap.read()
-            if not ret:
-                print("Failed to grab frame, exiting.")
-                break
+    while not shutdown_event.is_set() and websocket.client_state.name == 'CONNECTED':
+        ret, frame = cap.read()
+        if not ret: time.sleep(0.1); continue
 
-            # --- Face Detection and Recognition Loop ---
-            results = face_system.detector(frame, verbose=False)  # verbose=False for cleaner logs
+        latest_scan_data = None
+        try:
+            # Face detection and matching logic remains the same
+            results = face_system.detector(frame, verbose=False, imgsz=320)
             frame_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-            detected_user_folder = None
-            min_dist_found = float('inf')
-
+            best_match_name, min_distance = None, float('inf')
             for detection in results[0].boxes.data.tolist():
                 x1, y1, x2, y2, _, _ = detection
                 face_image = frame_pil.crop((int(x1), int(y1), int(x2), int(y2)))
-                current_embedding = face_system._get_embedding(face_image)
-
+                current_embedding = face_system.get_embedding(face_image)
                 if current_embedding is not None:
-                    # Compare with all known faces
                     for name, known_embedding in face_system.known_face_embeddings.items():
                         dist = (current_embedding - known_embedding).norm().item()
-                        if dist < min_dist_found:
-                            min_dist_found = dist
-                            detected_user_folder = name if dist < distance_threshold else None
+                        if dist < min_distance: min_distance, best_match_name = dist, name
 
-            # --- Database Logic and Data Sending ---
-            latest_scan_data = None  # Holds the data for the most recently scanned person
-
-            if detected_user_folder:
-                user = db.query(models.User).filter(models.User.folder_name == detected_user_folder).first()
-
+            if best_match_name and min_distance < distance_threshold:
+                user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
                 if user:
-                    today = date.today()
-                    # Check for an existing log for this user today with NO time_out
-                    log_entry = db.query(models.AttendanceLog).filter(
-                        models.AttendanceLog.user_id == user.id,
-                        models.AttendanceLog.log_date == today,
-                        models.AttendanceLog.time_out == None
-                    ).first()
+                    current_time = datetime.now()
+                    last_scan = last_scan_times.get(user.id)
+                    if not last_scan or (current_time - last_scan).total_seconds() > COOLDOWN_SECONDS:
+                        last_scan_times[user.id] = current_time
+                        today = date.today()
+                        open_log = db.query(models.AttendanceLog).filter(models.AttendanceLog.user_id == user.id,
+                                                                         models.AttendanceLog.log_date == today,
+                                                                         models.AttendanceLog.time_out.is_(
+                                                                             None)).first()
+                        if open_log:
+                            open_log.time_out = current_time;
+                            db.commit();
+                            status_message = "Time Out";
+                            log_time = open_log.time_out.strftime("%I:%M:%S %p")
+                        else:
+                            new_log = models.AttendanceLog(user_id=user.id, time_in=current_time);
+                            db.add(new_log);
+                            db.commit();
+                            status_message = "Time In";
+                            log_time = new_log.time_in.strftime("%I:%M:%S %p")
+                        latest_scan_data = {"full_name": user.full_name, "image_path": user.image_path,
+                                            "role": user.role.value, "department": user.department,
+                                            "status": status_message, "log_time": log_time}
 
-                    if log_entry:
-                        # This is a TIME-OUT scan
-                        log_entry.time_out = datetime.now()
-                        print(f"Logging TIME-OUT for {user.full_name}")
-                    else:
-                        # This is a new TIME-IN scan
-                        log_entry = models.AttendanceLog(user_id=user.id)
-                        db.add(log_entry)
-                        print(f"Logging TIME-IN for {user.full_name}")
-
-                    db.commit()
-
-                    # Prepare the data for the recognized user
-                    latest_scan_data = {
-                        "id_no": user.id_no,
-                        "full_name": user.full_name,
-                        "image_path": user.image_path,  # e.g., "/static/images/user1.jpg"
-                        "role": user.role.value,
-                        "department": user.department,
-                    }
-
-                    # Cooldown period to prevent the same person from being scanned repeatedly
-                    await asyncio.sleep(5)
-
-            # --- ALWAYS calculate and send stats, even if no one was detected ---
+            # --- FINAL, SIMPLIFIED ANALYTICS LOGIC ---
             today = date.today()
-            total_entries_query = db.query(models.AttendanceLog).filter(models.AttendanceLog.log_date == today)
 
-            total_entries = total_entries_query.count()
+            # Stat 1: Total number of 'Time In' events today.
+            total_entries_today = db.query(models.AttendanceLog).filter(models.AttendanceLog.log_date == today).count()
 
-            students_entered = total_entries_query.join(models.User).filter(
+            # Stat 2: Total number of 'Time In' events for Students.
+            student_entries_today = db.query(models.AttendanceLog).join(models.User).filter(
+                models.AttendanceLog.log_date == today,
                 models.User.role == 'Student'
             ).count()
 
-            staff_entered = total_entries_query.join(models.User).filter(
+            # Stat 3: Total number of 'Time In' events for Staff.
+            staff_entries_today = db.query(models.AttendanceLog).join(models.User).filter(
+                models.AttendanceLog.log_date == today,
                 models.User.role == 'Staff'
             ).count()
 
-            # Prepare the final JSON payload in the format the frontend expects
             payload = {
                 "stats": {
-                    "total_entries": total_entries,
-                    "students_entered": students_entered,
-                    "staff_entered": staff_entered,
-                    "failed_scans": 0  # Placeholder: Implement logic for this if needed
+                    "total_entries": total_entries_today,
+                    "students_entered": student_entries_today,
+                    "staff_entered": staff_entries_today
                 },
-                "latest_scan": latest_scan_data  # This will be the user dict or null
+                "latest_scan": latest_scan_data
             }
 
-            # Send the complete payload to the frontend
-            await websocket.send_json(payload)
+            if not shutdown_event.is_set():
+                asyncio.run_coroutine_threadsafe(websocket.send_json(payload), loop)
+            time.sleep(0.1)
+        except Exception as e:
+            print(f"Error in recognition thread: {e}");
+            break
 
-            # --- Display the live feed on the server machine (for debugging) ---
-            cv2.imshow('Live Scan - Press Q to Stop', frame)
-            if cv2.waitKey(1) & 0xFF == ord('q'):
-                break
+    cap.release()
+    print("THREAD INFO: Shutdown signaled. Camera released, thread finishing.")
 
-            # Brief pause to prevent the loop from running too fast
-            await asyncio.sleep(0.01)
 
+# --- WebSocket Endpoint ---
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)):
+    await websocket.accept()
+    print("Client connected via WebSocket.")
+    loop = asyncio.get_running_loop()
+    shutdown_event.clear()
+
+    try:
+        await loop.run_in_executor(None, recognition_thread_worker, loop, websocket, db, 1.2)
     except Exception as e:
-        print(f"An error occurred in WebSocket connection: {e}")
+        print(f"Websocket connection error: {e}")
     finally:
-        cap.release()
-        cv2.destroyAllWindows()
-        await websocket.close()
-        print("WebSocket connection closed, camera released.")
-
-# --- To run the server ---
-# Open a terminal in the 'backend' folder, activate venv, and run:
-# uvicorn main:app --reload
+        print("Client disconnected. Cleaning up.")
+        shutdown_event.set()
