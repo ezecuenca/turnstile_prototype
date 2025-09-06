@@ -3,7 +3,7 @@
 import cv2
 
 # --- Try to open the default camera (index 0) ---
-camera_index = 0
+camera_index = 1
 print(f"Attempting to open camera at index {camera_index}...")
 
 cap = cv2.VideoCapture(camera_index)

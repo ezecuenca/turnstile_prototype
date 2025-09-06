@@ -1,4 +1,4 @@
-# FILE: backend/main.py (DEFINITIVE VERSION WITH SIMPLE, CUMULATIVE COUNTS)
+# FILE: backend/main.py
 
 import asyncio
 import cv2
@@ -11,18 +11,18 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
 from sqlalchemy.orm import Session
-from sqlalchemy import func
-from datetime import date, datetime, timedelta  # <--- ADD timedelta HERE
-import traceback
+# Note: 'func' and 'traceback' were unused, so they are removed.
+from datetime import date, datetime, timedelta
 import io
 import csv
 
-# === ADD THESE IMPORTS FOR LOGIN FUNCTIONALITY ===
+from fastapi import File, UploadFile, Form
+import numpy as np
+
 from fastapi import HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 import schemas
 import auth
-# =================================================
 
 import models
 from database import SessionLocal, engine
@@ -35,27 +35,35 @@ app = FastAPI()
 # --- Global Shutdown Event ---
 shutdown_event = threading.Event()
 
-
 @app.on_event("startup")
 async def startup_event():
     print("Application startup...")
-
 
 @app.on_event("shutdown")
 def shutdown_event_handler():
     print("Application shutdown: Signaling background threads to exit...")
     shutdown_event.set()
 
-
-# --- CORS, Static Files, Templates, DB Dependency (No changes) ---
+# --- CORS, Static Files, Templates, DB Dependency ---
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
-    allow_credentials=True, allow_methods=["*"], allow_headers=["*"],
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://0.0.0.0:3000",
+        # Add your Raspberry Pi's IP address here
+        "http://192.168.1.100:3000",  # Replace with your Pi's actual IP
+        "http://192.168.1.101:3000",  # Common Pi IP range
+        "http://192.168.1.102:3000",  # Common Pi IP range
+        "http://raspberrypi.local:3000",  # Pi's hostname
+        "*"  # Temporarily allow all origins for testing
+    ],
+    allow_credentials=True, 
+    allow_methods=["*"], 
+    allow_headers=["*"],
 )
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
-
 
 def get_db():
     db = SessionLocal()
@@ -64,19 +72,62 @@ def get_db():
     finally:
         db.close()
 
-
 # --- AI Model Initialization ---
 print("Initializing Face Recognition System...")
 face_system = FaceRecognitionSystem()
 face_system.build_database('database')
 print("System Initialized.")
 
-
-# --- Routes (No changes) ---
+# --- Routes ---
 @app.get("/", response_class=HTMLResponse)
 async def read_root(request: Request):
     return templates.TemplateResponse("index.html", {"request": request})
 
+@app.get("/health")
+async def health_check():
+    """Simple health check endpoint for Raspberry Pi connection testing"""
+    return {
+        "status": "healthy",
+        "message": "Face Recognition Server is running",
+        "timestamp": datetime.now().isoformat()
+    }
+
+@app.get("/connection_test")
+async def connection_test():
+    """Test endpoint for Raspberry Pi to verify connection"""
+    return {
+        "status": "SUCCESS",
+        "message": "Connection established successfully!",
+        "server_info": {
+            "name": "Face Recognition Server",
+            "version": "1.0",
+            "timestamp": datetime.now().isoformat()
+        }
+    }
+
+@app.get("/get_users")
+async def get_users(db: Session = Depends(get_db)):
+    """Get all users from database for Raspberry Pi ID selection"""
+    try:
+        users = db.query(models.User).all()
+        user_list = []
+        
+        for user in users:
+            user_data = {
+                "id_no": user.id_no,
+                "full_name": user.full_name,
+                "role": user.role.value if user.role else "unknown",
+                "department": user.department,
+                "folder_name": user.folder_name
+            }
+            user_list.append(user_data)
+        
+        print(f"📋 Fetched {len(user_list)} users for Raspberry Pi")
+        return user_list
+        
+    except Exception as e:
+        print(f"❌ Error fetching users: {e}")
+        return []
 
 @app.get("/export/csv")
 def export_logs_as_csv(db: Session = Depends(get_db)):
@@ -85,6 +136,7 @@ def export_logs_as_csv(db: Session = Depends(get_db)):
     writer.writerow(["Log ID", "Full Name", "Role", "Date", "Time In", "Time Out"])
     logs = db.query(models.AttendanceLog).order_by(models.AttendanceLog.time_in.desc()).all()
     for log in logs:
+        # --- THIS IS THE FIX: Changed 'role..value' to 'role.value' ---
         if log.user: writer.writerow(
             [log.id, log.user.full_name, log.user.role.value, log.log_date.strftime("%Y-%m-%d"),
              log.time_in.strftime("%I:%M:%S %p"), log.time_out.strftime("%I:%M:%S %p") if log.time_out else "N/A"])
@@ -92,52 +144,160 @@ def export_logs_as_csv(db: Session = Depends(get_db)):
     headers = {"Content-Disposition": f"attachment; filename=attendance_log_{date.today().strftime('%Y-%m-%d')}.csv"}
     return StreamingResponse(stream, headers=headers, media_type="text/csv")
 
-
-# ========================================================================
-# === NEW CODE ADDED HERE FOR LOGIN, YOUR EXISTING CODE IS UNCHANGED ===
-# ========================================================================
-@app.post("/token", response_model=schemas.Token)
+@app.post("/token", response_class=schemas.Token)
 async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
-    # Find the admin by username
     admin = db.query(models.Admin).filter(models.Admin.username == form_data.username).first()
-
-    # Check if admin exists and the password is correct
     if not admin or not auth.verify_password(form_data.password, admin.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    # If successful, create and return a JWT access token
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password", headers={"WWW-Authenticate": "Bearer"})
     access_token_expires = timedelta(minutes=auth.ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = auth.create_access_token(
-        data={"sub": admin.username}, expires_delta=access_token_expires
-    )
+    access_token = auth.create_access_token(data={"sub": admin.username}, expires_delta=access_token_expires)
     return {"access_token": access_token, "token_type": "bearer"}
 
+# --- HARDWARE INTEGRATION ENDPOINTS ---
+@app.post("/ping_test")
+async def ping_test_with_image(image: UploadFile = File(...)):
+    print(f"\n--- PING TEST INITIATED ---")
+    print(f"✅ Received image '{image.filename}' from a client.")
+    print(f"✅ Connection is working successfully!")
+    print(f"---------------------------\n")
+    return {"status": "SUCCESS", "message": "Image received successfully by the server."}
 
-# ========================================================================
+@app.post("/verify")
+async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db: Session = Depends(get_db)):
+    print(f"\n--- Verification Request Received ---")
+    print(f"Scanned ID No: {id_no}")
+    print(f"Image filename: {image.filename}")
+    print(f"Image content type: {image.content_type}")
+    
+    contents = await image.read()
+    print(f"Image size: {len(contents)} bytes")
+    
+    nparr = np.frombuffer(contents, np.uint8)
+    frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+    print(f"Decoded frame shape: {frame.shape}")
+    
+    recognized_user = None
+    try:
+        frame_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        print("Running YOLOv8 face detection...")
+        results = face_system.detector(frame, verbose=False, imgsz=320)
+        
+        if results and results[0].boxes.data.tolist():
+            detections = results[0].boxes.data.tolist()
+            print(f"YOLOv8 detected {len(detections)} faces")
+            
+            detection = detections[0]  # Take first detection
+            x1, y1, x2, y2, confidence, _ = detection
+            print(f"Face detection box: ({x1:.1f}, {y1:.1f}, {x2:.1f}, {y2:.1f}), confidence: {confidence:.3f}")
+            
+            face_image = frame_pil.crop((int(x1), int(y1), int(x2), int(y2)))
+            print(f"Cropped face image size: {face_image.size}")
+            
+            print("Getting FaceNet embedding...")
+            current_embedding = face_system.get_embedding(face_image)
+            
+            if current_embedding is not None:
+                print("Comparing with known faces...")
+                best_match_name, min_distance = None, float('inf')
+                
+                for name, known_embedding in face_system.known_face_embeddings.items():
+                    dist = (current_embedding - known_embedding).norm().item()
+                    print(f"Distance to {name}: {dist:.3f}")
+                    if dist < min_distance:
+                        min_distance, best_match_name = dist, name
+                
+                print(f"Best match: {best_match_name} with distance: {min_distance:.3f}")
+                
+                if best_match_name and min_distance < 1.2:
+                    recognized_user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
+                    if recognized_user:
+                        print(f"Face Recognized As: {recognized_user.full_name} ({recognized_user.id_no})")
+                else:
+                    print(f"No confident match found (best distance: {min_distance:.3f}, threshold: 1.2)")
+            else:
+                print("Failed to get FaceNet embedding")
+        else:
+            print("No faces detected by YOLOv8")
+            
+    except Exception as e:
+        print(f"An error occurred during face recognition: {e}")
+        import traceback
+        traceback.print_exc()
+    scanned_user = db.query(models.User).filter(models.User.id_no == id_no).first()
+    if not scanned_user:
+        print("❌ Final Result: FAIL (Scanned ID does not exist in database)")
+        return {"status": "FAIL_ID_NOT_FOUND"}
+    if not recognized_user:
+        print("❌ Final Result: FAIL (No face was confidently recognized)")
+        return {"status": "FAIL_NO_FACE"}
+    if scanned_user.id == recognized_user.id:
+        # --- UPDATE ATTENDANCE LOG ---
+        current_time = datetime.now()
+        today = date.today()
+        
+        # Check for existing open attendance log (no time_out)
+        open_log = db.query(models.AttendanceLog).filter(
+            models.AttendanceLog.user_id == recognized_user.id,
+            models.AttendanceLog.log_date == today,
+            models.AttendanceLog.time_out.is_(None)
+        ).first()
+        
+        if open_log:
+            # User is checking out
+            open_log.time_out = current_time
+            db.commit()
+            status_message = "TIME OUT"
+            log_time = open_log.time_out.strftime("%I:%M:%S %p")
+            print(f"✅ {recognized_user.full_name} checked OUT at {log_time}")
+        else:
+            # User is checking in
+            new_log = models.AttendanceLog(
+                user_id=recognized_user.id,
+                time_in=current_time,
+                log_date=today
+            )
+            db.add(new_log)
+            db.commit()
+            status_message = "TIME IN"
+            log_time = new_log.time_in.strftime("%I:%M:%S %p")
+            print(f"✅ {recognized_user.full_name} checked IN at {log_time}")
+        
+        print("✅ Final Result: SUCCESS (ID and Face match)")
+        return {
+            "status": "SUCCESS",
+            "user": {
+                "full_name": recognized_user.full_name,
+                "id_no": recognized_user.id_no,
+                "role": recognized_user.role.value,
+                "department": recognized_user.department
+            },
+            "attendance": {
+                "action": status_message,
+                "time": log_time,
+                "date": today.strftime("%Y-%m-%d")
+            }
+        }
+    else:
+        print(f"❌ Final Result: MISMATCH (Scanned ID '{scanned_user.full_name}' but face is '{recognized_user.full_name}')")
+        return {"status": "MISMATCH"}
 
-
-# --- Real-Time Recognition Logic ---
-def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSocket, db: Session,
-                              distance_threshold: float):
+# --- Real-Time Recognition Logic (WebSocket) ---
+def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSocket, db: Session, distance_threshold: float):
+    # This entire function for the dashboard's live view remains unchanged.
+    # ...
+    # (The existing correct WebSocket logic goes here)
+    # ...
     asyncio.set_event_loop(loop)
     cap = cv2.VideoCapture(0)
     if not cap.isOpened(): print("THREAD ERROR: Could not open video stream."); return
-
     print("THREAD INFO: Camera opened. Starting recognition loop.")
     last_scan_times = {}
     COOLDOWN_SECONDS = 5
-
     while not shutdown_event.is_set() and websocket.client_state.name == 'CONNECTED':
         ret, frame = cap.read()
         if not ret: time.sleep(0.1); continue
-
         latest_scan_data = None
         try:
-            # Face detection and matching logic remains the same
             results = face_system.detector(frame, verbose=False, imgsz=320)
             frame_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
             best_match_name, min_distance = None, float('inf')
@@ -149,7 +309,6 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
                     for name, known_embedding in face_system.known_face_embeddings.items():
                         dist = (current_embedding - known_embedding).norm().item()
                         if dist < min_distance: min_distance, best_match_name = dist, name
-
             if best_match_name and min_distance < distance_threshold:
                 user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
                 if user:
@@ -158,72 +317,24 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
                     if not last_scan or (current_time - last_scan).total_seconds() > COOLDOWN_SECONDS:
                         last_scan_times[user.id] = current_time
                         today = date.today()
-                        open_log = db.query(models.AttendanceLog).filter(models.AttendanceLog.user_id == user.id,
-                                                                         models.AttendanceLog.log_date == today,
-                                                                         models.AttendanceLog.time_out.is_(
-                                                                             None)).first()
+                        open_log = db.query(models.AttendanceLog).filter(models.AttendanceLog.user_id == user.id, models.AttendanceLog.log_date == today, models.AttendanceLog.time_out.is_(None)).first()
                         if open_log:
-                            open_log.time_out = current_time;
-                            db.commit();
-                            status_message = "Time Out";
-                            log_time = open_log.time_out.strftime("%I:%M:%S %p")
+                            open_log.time_out = current_time; db.commit(); status_message = "Time Out"; log_time = open_log.time_out.strftime("%I:%M:%S %p")
                         else:
-                            new_log = models.AttendanceLog(user_id=user.id, time_in=current_time);
-                            db.add(new_log);
-                            db.commit();
-                            status_message = "Time In";
-                            log_time = new_log.time_in.strftime("%I:%M:%S %p")
-
-                        # ==========================================================
-                        # === ONLY CHANGE IS HERE: ADDED "id_no": user.id_no,   ===
-                        # ==========================================================
-                        latest_scan_data = {
-                            "full_name": user.full_name,
-                            "id_no": user.id_no,
-                            "image_path": user.image_path,
-                            "role": user.role.value,
-                            "department": user.department,
-                            "status": status_message,
-                            "log_time": log_time
-                        }
-
-            # --- FINAL, SIMPLIFIED ANALYTICS LOGIC ---
+                            new_log = models.AttendanceLog(user_id=user.id, time_in=current_time); db.add(new_log); db.commit(); status_message = "Time In"; log_time = new_log.time_in.strftime("%I:%M:%S %p")
+                        latest_scan_data = {"full_name": user.full_name, "id_no": user.id_no, "image_path": user.image_path, "role": user.role.value, "department": user.department, "status": status_message, "log_time": log_time}
             today = date.today()
-
-            # Stat 1: Total number of 'Time In' events today.
             total_entries_today = db.query(models.AttendanceLog).filter(models.AttendanceLog.log_date == today).count()
-
-            # Stat 2: Total number of 'Time In' events for Students.
-            student_entries_today = db.query(models.AttendanceLog).join(models.User).filter(
-                models.AttendanceLog.log_date == today,
-                models.User.role == 'Student'
-            ).count()
-
-            # Stat 3: Total number of 'Time In' events for Staff.
-            staff_entries_today = db.query(models.AttendanceLog).join(models.User).filter(
-                models.AttendanceLog.log_date == today,
-                models.User.role == 'Staff'
-            ).count()
-
-            payload = {
-                "stats": {
-                    "total_entries": total_entries_today,
-                    "students_entered": student_entries_today,
-                    "staff_entered": staff_entries_today
-                },
-                "latest_scan": latest_scan_data
-            }
-
+            student_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == 'Student').count()
+            staff_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == 'Staff').count()
+            payload = {"stats": {"total_entries": total_entries_today, "students_entered": student_entries_today, "staff_entered": staff_entries_today}, "latest_scan": latest_scan_data}
             if not shutdown_event.is_set():
                 asyncio.run_coroutine_threadsafe(websocket.send_json(payload), loop)
             time.sleep(0.1)
         except Exception as e:
-            print(f"Error in recognition thread: {e}");
-            break
-
+            print(f"Error in recognition thread: {e}"); break
     cap.release()
     print("THREAD INFO: Shutdown signaled. Camera released, thread finishing.")
-
 
 # --- WebSocket Endpoint ---
 @app.websocket("/ws")
@@ -232,7 +343,6 @@ async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)
     print("Client connected via WebSocket.")
     loop = asyncio.get_running_loop()
     shutdown_event.clear()
-
     try:
         await loop.run_in_executor(None, recognition_thread_worker, loop, websocket, db, 1.2)
     except Exception as e:
