@@ -10,8 +10,9 @@ import os
 from datetime import datetime
 
 class APITester:
-    def __init__(self, base_url="http://127.0.0.1:8000"):
+    def __init__(self, base_url="http://127.0.0.1:8000", db_password="admin123"):
         self.base_url = base_url
+        self.db_password = db_password
         self.session = requests.Session()
         self.results = []
     
@@ -114,10 +115,10 @@ class APITester:
         # Test 4: Get Attendance Stats
         self.test_endpoint("GET", "/get_attendance_stats", description="Get attendance statistics")
         
-        # Test 5: Authentication
+        # Test 5: Authentication (using database password)
         auth_data = {
             "username": "admin",
-            "password": "admin123"
+            "password": self.db_password  # Using the configured database password
         }
         self.test_endpoint("POST", "/token", data=auth_data, description="Authenticate admin user")
         
@@ -174,7 +175,7 @@ def main():
     
     for url in urls_to_test:
         print(f"\n🔍 Testing URL: {url}")
-        tester = APITester(url)
+        tester = APITester(url, db_password="admin123")
         
         # Quick connectivity test
         try:

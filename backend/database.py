@@ -3,7 +3,7 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 
 # Replace with your actual MySQL connection details
-DATABASE_URL = "mysql+pymysql://root:@localhost:3306/face_recognition"
+DATABASE_URL = "mysql+pymysql://root:@localhost:3307/face_recognition"
 
 engine = create_engine(DATABASE_URL)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

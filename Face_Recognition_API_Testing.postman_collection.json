@@ -290,6 +290,10 @@
 			"value": "admin123"
 		},
 		{
+			"key": "db_password",
+			"value": "admin123"
+		},
+		{
 			"key": "test_user_id",
 			"value": "12345"
 		},
