@@ -6,7 +6,7 @@ import time
 
 # --- CONFIGURATION ---
 # IMPORTANT: REPLACE THIS WITH YOUR LAPTOP'S ACTUAL IP ADDRESS
-LAPTOP_SERVER_URL = "http://192.168.1.50:8000/verify"
+LAPTOP_SERVER_URL = "http://192.168.0.106:8000/verify"
 
 
 # ---------------------

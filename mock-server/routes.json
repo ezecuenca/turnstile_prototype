@@ -1,0 +1,7 @@
+{
+  "/get_users": "/users",
+  "/get_attendance_stats": "/attendance_stats",
+  "/health": "/health",
+  "/connection_test": "/connection_test",
+  "/export/csv": "/attendance_logs"
+}

@@ -13,6 +13,10 @@ function Dashboard({ onLogout }) {
     staff_entered: 0,
     failed_scans: 0,
   });
+
+  const handleStatsUpdate = (newStats) => {
+    setStats(newStats);
+  };
   const [recognition, setRecognition] = useState(null);
   const [dateTime, setDateTime] = useState(new Date().toLocaleString());
   const ws = useRef(null);
@@ -23,7 +27,11 @@ function Dashboard({ onLogout }) {
 
     ws.current = new WebSocket("ws://localhost:8000/ws");
 
-    ws.current.onopen = () => console.log("WebSocket connection established by Dashboard.");
+    ws.current.onopen = () => {
+      console.log("WebSocket connection established by Dashboard.");
+      // Only start live recognition if you want it
+      // ws.current.send("START_RECOGNITION"); // Uncomment this line to enable live monitoring
+    };
 
     ws.current.onmessage = (event) => {
       try {
@@ -74,6 +82,7 @@ function Dashboard({ onLogout }) {
           stats={stats}
           recognition={recognition}
           dateTime={dateTime}
+          onStatsUpdate={handleStatsUpdate}
         />
       </div>
     </div>

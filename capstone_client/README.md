@@ -26,7 +26,7 @@ pip3 install -r requirements.txt
 ### **Step 3: Update server IP (if needed)**
 Edit `config.py` and change the `SERVER_IP` to match your laptop's IP address:
 ```python
-SERVER_IP = "192.168.1.50"  # Change this to your laptop's IP
+SERVER_IP = "192.168.0.106"  # Change this to your laptop's IP
 ```
 
 ### **Step 4: Test connection**
@@ -122,7 +122,7 @@ Edit `config.py` to customize settings:
 
 ```python
 # Server settings
-SERVER_IP = "192.168.1.50"  # Your laptop's IP
+SERVER_IP = "192.168.0.106"  # Your laptop's IP
 SERVER_PORT = 8000
 
 # Camera settings

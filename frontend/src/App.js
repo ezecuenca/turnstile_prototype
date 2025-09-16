@@ -20,6 +20,8 @@ function PrivateOutlet() {
 
   // If the user is authenticated, show the Dashboard.
   // Otherwise, redirect them to the login page.
+  // If the user is authenticated, show the Dashboard.
+  // Otherwise, redirect them to the login page.
   return isAuthenticated ? <Dashboard onLogout={handleLogout} /> : <Navigate to="/login" />;
 }
 

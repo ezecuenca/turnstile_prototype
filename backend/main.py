@@ -118,7 +118,8 @@ async def get_users(db: Session = Depends(get_db)):
                 "full_name": user.full_name,
                 "role": user.role.value if user.role else "unknown",
                 "department": user.department,
-                "folder_name": user.folder_name
+                "folder_name": user.folder_name,
+                "image_path": user.image_path
             }
             user_list.append(user_data)
         
@@ -129,16 +130,61 @@ async def get_users(db: Session = Depends(get_db)):
         print(f"❌ Error fetching users: {e}")
         return []
 
+@app.get("/get_attendance_stats")
+async def get_attendance_stats(date: str = None, db: Session = Depends(get_db)):
+    """Get attendance statistics for a specific date"""
+    try:
+        if not date:
+            date = date.today()
+        else:
+            date = datetime.strptime(date, "%Y-%m-%d").date()
+        
+        # Get all attendance logs for the date
+        logs = db.query(models.AttendanceLog).filter(models.AttendanceLog.log_date == date).all()
+        
+        # Count total entries
+        total_entries = len(logs)
+        
+        # Count students and staff entries
+        students_entered = 0
+        staff_entered = 0
+        
+        for log in logs:
+            if log.user:
+                if log.user.role.value == 'student':
+                    students_entered += 1
+                elif log.user.role.value == 'staff':
+                    staff_entered += 1
+        
+        stats = {
+            "total_entries": total_entries,
+            "students_entered": students_entered,
+            "staff_entered": staff_entered,
+            "failed_scans": 0  # We don't track failed scans in the database yet
+        }
+        
+        print(f"📊 Stats for {date}: {stats}")
+        return stats
+        
+    except Exception as e:
+        print(f"❌ Error fetching attendance stats: {e}")
+        return {
+            "total_entries": 0,
+            "students_entered": 0,
+            "staff_entered": 0,
+            "failed_scans": 0
+        }
+
 @app.get("/export/csv")
 def export_logs_as_csv(db: Session = Depends(get_db)):
     stream = io.StringIO()
     writer = csv.writer(stream)
-    writer.writerow(["Log ID", "Full Name", "Role", "Date", "Time In", "Time Out"])
+    writer.writerow(["Log ID", "Full Name", "Role", "Department", "Date", "Time In", "Time Out"])
     logs = db.query(models.AttendanceLog).order_by(models.AttendanceLog.time_in.desc()).all()
     for log in logs:
         # --- THIS IS THE FIX: Changed 'role..value' to 'role.value' ---
         if log.user: writer.writerow(
-            [log.id, log.user.full_name, log.user.role.value, log.log_date.strftime("%Y-%m-%d"),
+            [log.id, log.user.full_name, log.user.role.value, log.user.department, log.log_date.strftime("%Y-%m-%d"),
              log.time_in.strftime("%I:%M:%S %p"), log.time_out.strftime("%I:%M:%S %p") if log.time_out else "N/A"])
     stream.seek(0)
     headers = {"Content-Disposition": f"attachment; filename=attendance_log_{date.today().strftime('%Y-%m-%d')}.csv"}
@@ -208,12 +254,12 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
                 
                 print(f"Best match: {best_match_name} with distance: {min_distance:.3f}")
                 
-                if best_match_name and min_distance < 1.2:
+                if best_match_name and min_distance < 1.0:  # Balanced threshold
                     recognized_user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
                     if recognized_user:
                         print(f"Face Recognized As: {recognized_user.full_name} ({recognized_user.id_no})")
                 else:
-                    print(f"No confident match found (best distance: {min_distance:.3f}, threshold: 1.2)")
+                    print(f"No confident match found (best distance: {min_distance:.3f}, threshold: 1.0)")
             else:
                 print("Failed to get FaceNet embedding")
         else:
@@ -227,9 +273,23 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
     if not scanned_user:
         print("❌ Final Result: FAIL (Scanned ID does not exist in database)")
         return {"status": "FAIL_ID_NOT_FOUND"}
-    if not recognized_user:
-        print("❌ Final Result: FAIL (No face was confidently recognized)")
+    
+    # Check if YOLOv8 detected any faces at all
+    faces_detected = False
+    try:
+        if results and results[0].boxes.data.tolist():
+            faces_detected = True
+    except:
+        faces_detected = False
+    
+    if not faces_detected:
+        print("❌ Final Result: FAIL (No face detected in image)")
         return {"status": "FAIL_NO_FACE"}
+    
+    if not recognized_user:
+        print("❌ Final Result: MISMATCH (ID and face do not match)")
+        return {"status": "MISMATCH"}
+    
     if scanned_user.id == recognized_user.id:
         # --- UPDATE ATTENDANCE LOG ---
         current_time = datetime.now()
@@ -269,7 +329,9 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
                 "full_name": recognized_user.full_name,
                 "id_no": recognized_user.id_no,
                 "role": recognized_user.role.value,
-                "department": recognized_user.department
+                "department": recognized_user.department,
+                "image_path": recognized_user.image_path,
+                "folder_name": recognized_user.folder_name
             },
             "attendance": {
                 "action": status_message,
@@ -341,10 +403,24 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
 async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)):
     await websocket.accept()
     print("Client connected via WebSocket.")
-    loop = asyncio.get_running_loop()
-    shutdown_event.clear()
+    
+    # Wait for explicit start command from client
     try:
-        await loop.run_in_executor(None, recognition_thread_worker, loop, websocket, db, 1.2)
+        while True:
+            data = await websocket.receive_text()
+            if data == "START_RECOGNITION":
+                print("Starting face recognition thread...")
+                loop = asyncio.get_running_loop()
+                shutdown_event.clear()
+                try:
+                    await loop.run_in_executor(None, recognition_thread_worker, loop, websocket, db, 1.2)
+                except Exception as e:
+                    print(f"Recognition thread error: {e}")
+                break
+            elif data == "STOP_RECOGNITION":
+                print("Stopping face recognition...")
+                shutdown_event.set()
+                break
     except Exception as e:
         print(f"Websocket connection error: {e}")
     finally:

@@ -1,0 +1,64 @@
+{
+  "users": [
+    {
+      "id_no": "12345",
+      "full_name": "John Doe",
+      "role": "student",
+      "department": "Computer Science",
+      "folder_name": "john_doe",
+      "image_path": "/static/images/john_doe.jpg"
+    },
+    {
+      "id_no": "67890",
+      "full_name": "Jane Smith",
+      "role": "staff",
+      "department": "Engineering",
+      "folder_name": "jane_smith",
+      "image_path": "/static/images/jane_smith.jpg"
+    },
+    {
+      "id_no": "11111",
+      "full_name": "Mike Johnson",
+      "role": "student",
+      "department": "Mathematics",
+      "folder_name": "mike_johnson",
+      "image_path": "/static/images/mike_johnson.jpg"
+    }
+  ],
+  "attendance_stats": {
+    "total_entries": 25,
+    "students_entered": 20,
+    "staff_entered": 5,
+    "failed_scans": 2
+  },
+  "attendance_logs": [
+    {
+      "id": 1,
+      "user_id": 1,
+      "log_date": "2024-01-15",
+      "time_in": "2024-01-15T08:30:00",
+      "time_out": "2024-01-15T17:00:00"
+    },
+    {
+      "id": 2,
+      "user_id": 2,
+      "log_date": "2024-01-15",
+      "time_in": "2024-01-15T09:00:00",
+      "time_out": null
+    }
+  ],
+  "health": {
+    "status": "healthy",
+    "message": "Face Recognition Server is running",
+    "timestamp": "2024-01-15T10:30:00"
+  },
+  "connection_test": {
+    "status": "SUCCESS",
+    "message": "Connection established successfully!",
+    "server_info": {
+      "name": "Face Recognition Server",
+      "version": "1.0",
+      "timestamp": "2024-01-15T10:30:00"
+    }
+  }
+}

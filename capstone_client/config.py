@@ -4,7 +4,7 @@ Configuration file for Raspberry Pi Face Recognition Client
 """
 
 # Server Configuration
-SERVER_IP = "192.168.1.50"  # Your laptop's IP address
+SERVER_IP = "192.168.0.106"  # Your laptop's IP address
 SERVER_PORT = 8000
 SERVER_URL = f"http://{SERVER_IP}:{SERVER_PORT}"
 

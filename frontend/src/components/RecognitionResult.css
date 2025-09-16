@@ -13,6 +13,10 @@
   color: #28AF2D;
 }
 
+.result-status.failed {
+  color: #EF4444;
+}
+
 .student-box {
   width: 650px;
   height: 700px;
@@ -62,6 +66,14 @@
 
 .student-box .success-text {
   color: #10b981;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.5px;
+  margin-bottom: 10px;
+}
+
+.student-box .failed-text {
+  color: #EF4444;
   font-weight: 700;
   font-size: 15px;
   letter-spacing: 0.5px;
