@@ -246,7 +246,7 @@ def export_logs_as_csv(db: Session = Depends(get_db)):
     headers = {"Content-Disposition": f"attachment; filename=attendance_log_{date.today().strftime('%Y-%m-%d')}.csv"}
     return StreamingResponse(stream, headers=headers, media_type="text/csv")
 
-@app.post("/token", response_class=schemas.Token)
+@app.post("/token", response_model=schemas.Token)
 async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     admin = db.query(models.Admin).filter(models.Admin.username == form_data.username).first()
     if not admin or not auth.verify_password(form_data.password, admin.hashed_password):

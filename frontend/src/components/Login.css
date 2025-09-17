@@ -5,63 +5,95 @@
   justify-content: center;
   align-items: center;
   min-height: 100vh;
-  background-color: #f0f2f5; /* A light grey background */
+  background-color: #144272; /* Your specified background color */
 }
 
 .login-box {
-  background-color: white;
+  background-color: #C2E3FF; /* Your specified login box color */
   padding: 40px;
-  border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
   width: 100%;
-  max-width: 400px;
+  max-width: 420px;
   text-align: center;
-  background-color: #e6f0ff; /* Light blue from your design */
 }
 
 .login-box h1 {
-  margin-bottom: 24px;
-  color: #333;
-  font-size: 24px;
+  margin-bottom: 30px;
+  color: #0A2647;
+  font-size: 28px;
+  font-weight: 600;
 }
 
 .input-group {
   margin-bottom: 20px;
   text-align: left;
+  position: relative;
 }
 
 .input-group label {
   display: block;
   margin-bottom: 8px;
-  font-weight: 500;
-  color: #555;
-  font-size: 14px;
+  font-weight: 600;
+  color: #0A2647;
+  font-size: 15px;
 }
 
 .input-group input {
   width: 100%;
-  padding: 12px;
-  border: 1px solid #ccc;
-  border-radius: 6px;
-  box-sizing: border-box; /* Important for padding */
+  padding: 14px 16px;
+  border: 2px solid #B0D4F1;
+  border-radius: 8px;
+  box-sizing: border-box;
   font-size: 16px;
-  background-color: white; /* White input fields from your design */
+  background-color: white;
+  transition: border-color 0.3s ease;
 }
 
 .input-group input:focus {
   outline: none;
-  border-color: #007bff;
-  box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.25);
+  border-color: #0A2647;
+  box-shadow: 0 0 0 3px rgba(10, 38, 71, 0.1);
+}
+
+.password-input-wrapper {
+  position: relative;
+}
+
+.password-input-wrapper input {
+  padding-right: 50px;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #0A2647;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 4px;
+  transition: all 0.2s ease;
+}
+
+.password-toggle:hover {
+  color: #144272;
+  background-color: rgba(194, 227, 255, 0.5);
 }
 
 .forgot-password {
   display: block;
   text-align: right;
-  margin-top: -10px;
-  margin-bottom: 20px;
+  margin-top: -5px;
+  margin-bottom: 25px;
   font-size: 14px;
-  color: #555;
+  color: #0A2647;
   text-decoration: none;
+  font-weight: 500;
 }
 
 .forgot-password:hover {
@@ -70,19 +102,27 @@
 
 .login-btn {
   width: 100%;
-  padding: 12px;
+  padding: 14px;
   border: none;
-  border-radius: 6px;
-  background-color: #0d2c4f; /* Dark blue from your design */
+  border-radius: 8px;
+  background-color: #0A2647; /* Your specified button color */
   color: white;
   font-size: 16px;
-  font-weight: bold;
+  font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.2s;
+  transition: all 0.3s ease;
+  margin-top: 10px;
 }
 
 .login-btn:hover {
-  background-color: #0a213b;
+  background-color: #083456;
+  transform: translateY(-1px);
+}
+
+.login-btn:disabled {
+  background-color: #6B7280;
+  cursor: not-allowed;
+  transform: none;
 }
 
 .signup-link {

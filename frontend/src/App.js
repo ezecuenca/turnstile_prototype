@@ -35,12 +35,13 @@ function App() {
         <Route path="/login" element={<LoginWithNavigation />} />
 
         {/* Route 2: The Main Dashboard (Protected) */}
-        {/* This route will handle the logic of showing the dashboard or redirecting */}
-        <Route path="/" element={<PrivateOutlet />} />
+        <Route path="/dashboard" element={<PrivateOutlet />} />
 
-        {/* Route 3: Catch-all */}
-        {/* If user types any other URL, redirect them to the main page */}
-        <Route path="*" element={<Navigate to="/" />} />
+        {/* Route 3: Default route - redirect to login */}
+        <Route path="/" element={<Navigate to="/login" />} />
+
+        {/* Route 4: Catch-all */}
+        <Route path="*" element={<Navigate to="/login" />} />
       </Routes>
     </Router>
   );
@@ -50,8 +51,8 @@ function App() {
 function LoginWithNavigation() {
     const navigate = useNavigate();
     const handleLoginSuccess = () => {
-        // On successful login, navigate to the main dashboard page
-        navigate('/');
+        // On successful login, navigate to the dashboard
+        navigate('/dashboard');
     };
     return <Login onLoginSuccess={handleLoginSuccess} />;
 }
