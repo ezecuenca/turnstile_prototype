@@ -1,0 +1,15 @@
+=== ATTENDANCE LOGS ===
+Log ID,Full Name,Role,Department,Date,Time In,Time Out
+14,Patricia Wannie,student,Computer Studies Program,2025-09-16,09:42:25 PM,09:42:28 PM
+13,Patricia Wannie,student,Computer Studies Program,2025-09-16,09:42:18 PM,09:42:22 PM
+12,Patricia Wannie,student,Computer Studies Program,2025-09-16,09:42:09 PM,09:42:12 PM
+11,Patricia Wannie,student,Computer Studies Program,2025-09-16,09:42:03 PM,09:42:06 PM
+10,Patricia Wannie,student,Computer Studies Program,2025-09-16,09:41:51 PM,09:42:00 PM
+9,Patricia Wannie,student,Computer Studies Program,2025-09-16,09:41:27 PM,09:41:50 PM
+8,Patricia Wannie,student,Computer Studies Program,2025-09-16,09:38:26 PM,09:41:13 PM
+
+=== FAILED SCANS ===
+Scan ID,Scanned ID,Failure Type,Failure Reason,Timestamp
+16,999999,Id Not Found,Scanned ID '999999' does not exist in database,2025-09-16 09:43:20 PM
+17,2024-00123,No Face Detected,No face detected in the captured image,2025-09-16 09:43:20 PM
+18,2024-00789,Face Mismatch,Face does not match the scanned ID '2024-00789',2025-09-16 09:43:20 PM

@@ -1,6 +1,6 @@
 # We now import Base directly from the database.py file since they are in the same folder.
 from database import Base
-from sqlalchemy import Column, Integer, String, DateTime, Enum as SQLAlchemyEnum, ForeignKey, Date
+from sqlalchemy import Column, Integer, String, DateTime, Enum as SQLAlchemyEnum, ForeignKey, Date, Text
 from sqlalchemy.orm import relationship
 import datetime
 from enum import Enum
@@ -9,6 +9,15 @@ from enum import Enum
 class RoleEnum(Enum):
     student = "student"
     staff = "staff"
+
+
+class FailureTypeEnum(Enum):
+    no_face_detected = "no_face_detected"
+    face_mismatch = "face_mismatch"
+    id_not_found = "id_not_found"
+    multiple_faces = "multiple_faces"
+    poor_image_quality = "poor_image_quality"
+    system_error = "system_error"
 
 
 class User(Base):  # <--- RENAMED from Person to User
@@ -41,3 +50,14 @@ class Admin(Base):
     username = Column(String(50), unique=True, index=True, nullable=False)
     email = Column(String(100), unique=True, index=True, nullable=False)
     hashed_password = Column(String(255), nullable=False)
+
+
+class FailedScan(Base):
+    __tablename__ = 'failed_scans'
+    
+    id = Column(Integer, primary_key=True, index=True)
+    scanned_id = Column(String(50), nullable=True)  # The ID that was scanned (if any)
+    failure_type = Column(SQLAlchemyEnum(FailureTypeEnum), nullable=False)
+    failure_reason = Column(Text, nullable=True)  # Detailed reason for failure
+    image_path = Column(String(255), nullable=True)  # Path to captured image (if any)
+    timestamp = Column(DateTime, default=datetime.datetime.now, nullable=False)

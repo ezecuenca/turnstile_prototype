@@ -13,18 +13,26 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const [testResult, setTestResult] = useState(null);
   const [error, setError] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [showTestSection, setShowTestSection] = useState(false);
   const [localStats, setLocalStats] = useState(stats);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
   const captureIntervalRef = useRef(null);
+  const cameraWindowRef = useRef(null);
 
   // Fetch available users from the database
   useEffect(() => {
     fetchUsers();
     fetchCurrentStats();
+    
+    // Set up periodic stats refresh every 30 seconds
+    const statsInterval = setInterval(fetchCurrentStats, 30000);
+    
+    return () => {
+      clearInterval(statsInterval);
+    };
   }, []);
 
   // Update local stats when props change
@@ -48,6 +56,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   };
 
   const fetchCurrentStats = async () => {
+    setIsRefreshing(true);
     try {
       // Calculate stats from today's attendance logs
       const today = new Date().toISOString().split('T')[0];
@@ -61,6 +70,8 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
       }
     } catch (err) {
       console.error('Error fetching stats:', err);
+    } finally {
+      setIsRefreshing(false);
     }
   };
 
@@ -90,28 +101,115 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         } 
       });
       
-      console.log('Camera access granted, setting up video...');
+      console.log('Camera access granted, opening separate window...');
       
-      // Set capturing state first to render the video element
+      // Open camera in separate window
+      const cameraWindow = window.open('', 'cameraWindow', 'width=500,height=450,resizable=yes,scrollbars=no');
+      
+      if (!cameraWindow) {
+        throw new Error('Popup blocked. Please allow popups for this site.');
+      }
+
+      // Store window reference
+      cameraWindowRef.current = cameraWindow;
+
+      // Set capturing state
       setIsCapturing(true);
       streamRef.current = stream;
       
-      // Wait for the video element to be rendered
-      setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          
-          // Wait for video to load before starting capture
-          videoRef.current.onloadedmetadata = () => {
-            console.log('Video loaded, starting auto-capture...');
-            startAutoCapture();
-          };
-        } else {
-          console.error('Video element still not found after timeout');
-          setError('Failed to initialize video element');
-          setIsCapturing(false);
-        }
-      }, 100); // Small delay to ensure video element is rendered
+      // Create HTML for the camera window
+      cameraWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>Live Camera - Face Recognition</title>
+          <style>
+            body { 
+              margin: 0; 
+              padding: 20px; 
+              font-family: Arial, sans-serif; 
+              background: #f0f0f0;
+              display: flex;
+              flex-direction: column;
+              align-items: center;
+            }
+            .camera-container {
+              background: white;
+              padding: 20px;
+              border-radius: 10px;
+              box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+              text-align: center;
+            }
+            video { 
+              width: 400px; 
+              height: 300px; 
+              border-radius: 8px;
+              border: 2px solid #ddd;
+            }
+            .controls {
+              margin-top: 15px;
+              display: flex;
+              gap: 10px;
+              justify-content: center;
+            }
+            button {
+              padding: 10px 20px;
+              border: none;
+              border-radius: 5px;
+              cursor: pointer;
+              font-size: 14px;
+            }
+            .btn-primary { background: #3b82f6; color: white; }
+            .btn-danger { background: #ef4444; color: white; }
+            .btn-primary:hover { background: #2563eb; }
+            .btn-danger:hover { background: #dc2626; }
+            .status {
+              margin-top: 10px;
+              padding: 10px;
+              background: #f8fafc;
+              border-radius: 5px;
+              border: 1px solid #e2e8f0;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="camera-container">
+            <h2>🎥 Live Camera Feed</h2>
+            <video id="cameraVideo" autoplay playsInline muted></video>
+            <div class="controls">
+              <button id="closeBtn" class="btn-danger">❌ Close</button>
+            </div>
+            <div class="status">
+              <p>✅ Camera is active - Auto-capturing every 3 seconds</p>
+            </div>
+          </div>
+        </body>
+        </html>
+      `);
+      
+      cameraWindow.document.close();
+      
+      // Wait for the window to load
+      cameraWindow.onload = () => {
+        const video = cameraWindow.document.getElementById('cameraVideo');
+        const closeBtn = cameraWindow.document.getElementById('closeBtn');
+        
+        video.srcObject = stream;
+        
+        // Handle window close
+        closeBtn.onclick = () => {
+          stopCamera();
+          cameraWindow.close();
+        };
+        
+        // Handle window close event
+        cameraWindow.onbeforeunload = () => {
+          stopCamera();
+        };
+        
+        // Start auto-capture
+        startAutoCapture();
+      };
       
     } catch (err) {
       console.error('Camera error details:', err);
@@ -144,6 +242,9 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
       clearInterval(captureIntervalRef.current);
       captureIntervalRef.current = null;
     }
+    if (cameraWindowRef.current) {
+      cameraWindowRef.current = null;
+    }
     setIsCapturing(false);
   };
 
@@ -168,12 +269,50 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     }, 'image/jpeg', 0.8);
   };
 
+  const captureImageFromVideo = (videoElement) => {
+    if (!videoElement || !selectedUserId) return;
+
+    // Create a temporary canvas
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+
+    // Set canvas size to match video
+    canvas.width = videoElement.videoWidth;
+    canvas.height = videoElement.videoHeight;
+
+    // Draw current video frame to canvas
+    context.drawImage(videoElement, 0, 0);
+
+    // Convert canvas to blob
+    canvas.toBlob(async (blob) => {
+      if (!blob) return;
+      await testFaceRecognition(blob);
+    }, 'image/jpeg', 0.8);
+  };
+
   const startAutoCapture = () => {
-    // Capture every 3 seconds
-    captureIntervalRef.current = setInterval(captureImage, 3000);
+    // Capture every 3 seconds using the separate window video
+    captureIntervalRef.current = setInterval(() => {
+      // Use the stored window reference
+      if (cameraWindowRef.current && cameraWindowRef.current.document) {
+        const video = cameraWindowRef.current.document.getElementById('cameraVideo');
+        if (video && video.readyState >= 2) { // Video has enough data
+          console.log('Auto-capturing from separate window...');
+          captureImageFromVideo(video);
+        }
+      }
+    }, 3000);
     
-    // Initial capture after 1 second
-    setTimeout(captureImage, 1000);
+    // Initial capture after 2 seconds to allow video to load
+    setTimeout(() => {
+      if (cameraWindowRef.current && cameraWindowRef.current.document) {
+        const video = cameraWindowRef.current.document.getElementById('cameraVideo');
+        if (video && video.readyState >= 2) {
+          console.log('Initial capture from separate window...');
+          captureImageFromVideo(video);
+        }
+      }
+    }, 2000);
   };
 
   const testFaceRecognition = async (imageBlob) => {
@@ -198,8 +337,8 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
       const result = await response.json();
       setTestResult(result);
       
-      // Refresh stats if test was successful
-      if (result.status === 'SUCCESS') {
+      // Refresh stats for both successful and failed tests
+      if (result.status === 'SUCCESS' || result.status === 'MISMATCH' || result.status === 'FAIL_NO_FACE' || result.status === 'FAIL_ID_NOT_FOUND') {
         fetchCurrentStats();
       }
       
@@ -230,11 +369,12 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         };
       case 'MISMATCH':
         return {
-          full_name: 'XXXXXXXXXX',
-          id_no: 'XXXXXXXXXX',
-          department: 'FACE MISMATCH',
-          image_path: '/static/images/placeholder.jpg',
+          full_name: testResult.scanned_user ? testResult.scanned_user.full_name : 'XXXXXXXXXX',
+          id_no: testResult.scanned_user ? testResult.scanned_user.id_no : 'XXXXXXXXXX',
+          department: testResult.scanned_user ? testResult.scanned_user.department : 'FACE MISMATCH',
+          image_path: testResult.scanned_user ? testResult.scanned_user.image_path : '/static/images/placeholder.jpg',
           status: 'FAILED',
+          failure_reason: 'FACE MISMATCH',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'FAIL_NO_FACE':
@@ -244,6 +384,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           department: 'NO FACE DETECTED',
           image_path: '/static/images/placeholder.jpg',
           status: 'FAILED',
+          failure_reason: 'NO FACE DETECTED',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'FAIL_ID_NOT_FOUND':
@@ -253,6 +394,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           department: 'ID NOT FOUND',
           image_path: '/static/images/placeholder.jpg',
           status: 'FAILED',
+          failure_reason: 'ID NOT FOUND',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       default:
@@ -295,13 +437,41 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         <div className="analytics-header-top">
           <h1>ANALYTICS</h1>
           <div className="actions">
-            <button 
-              className="icon-btn" 
-              onClick={() => setShowTestSection(!showTestSection)}
-              title="Toggle Face Recognition Test"
-            >
-              <i className="fas fa-user-check"></i>
-            </button>
+            {/* Face Recognition Controls */}
+            <div className="face-recognition-controls-inline">
+              <div className="id-selection">
+                <select 
+                  id="userSelect"
+                  value={selectedUserId} 
+                  onChange={(e) => setSelectedUserId(e.target.value)}
+                  className="user-dropdown"
+                >
+                  <option value="">-- Select User --</option>
+                  {users.map(user => (
+                    <option key={user.id_no} value={user.id_no}>
+                      {user.full_name} ({user.id_no})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="camera-controls">
+                {!isCapturing ? (
+                  <button 
+                    className="btn btn-primary btn-small"
+                    onClick={startCamera}
+                    disabled={!selectedUserId || isLoading}
+                  >
+                    {isLoading ? '🔄' : '🎥'}
+                  </button>
+                ) : (
+                  <button className="btn btn-danger btn-small" onClick={stopCamera}>
+                    🛑
+                  </button>
+                )}
+              </div>
+            </div>
+            
             <button className="icon-btn" onClick={onExport} title="Export Audit Log">
               <i className="fas fa-file-export"></i>
             </button>
@@ -313,84 +483,11 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         </div>
       </div>
 
-      {/* Face Recognition Test Section */}
-      {showTestSection && (
-        <div className="face-test-section">
-          <div className="test-header">
-            <h2>🎯 Manual Face Recognition Test</h2>
-            <p>Test face recognition with manual ID selection</p>
-          </div>
 
-          <div className="test-controls">
-            <div className="id-selection">
-              <label htmlFor="userSelect">Select User ID:</label>
-              <select 
-                id="userSelect"
-                value={selectedUserId} 
-                onChange={(e) => setSelectedUserId(e.target.value)}
-                className="user-dropdown"
-              >
-                <option value="">-- Select a User --</option>
-                {users.map(user => (
-                  <option key={user.id_no} value={user.id_no}>
-                    {user.full_name} (ID: {user.id_no}) - {user.role}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="camera-controls">
-              {!isCapturing ? (
-                <button 
-                  className="btn btn-primary"
-                  onClick={startCamera}
-                  disabled={!selectedUserId || isLoading}
-                >
-                  {isLoading ? '🔄 Starting...' : '🎥 Start Camera Test'}
-                </button>
-              ) : (
-                <button className="btn btn-danger" onClick={stopCamera}>
-                  🛑 Stop Camera
-                </button>
-              )}
-            </div>
-
-            {!selectedUserId && (
-              <p className="warning-text">⚠️ Please select a user ID first</p>
-            )}
-          </div>
-
-          {/* Camera Feed */}
-          {isCapturing && (
-            <div className="camera-feed">
-              <div className="video-container">
-                <video
-                  ref={videoRef}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="camera-video"
-                />
-                <canvas ref={canvasRef} style={{ display: 'none' }} />
-                {isLoading && (
-                  <div className="loading-overlay">
-                    <div className="loading-spinner">🔄</div>
-                    <p>Testing recognition...</p>
-                  </div>
-                )}
-              </div>
-              <p className="capture-info">
-                🔄 Auto-capturing every 3 seconds for face recognition
-              </p>
-            </div>
-          )}
-
-          {/* Error Display */}
-          {error && (
-            <div className="error-message">
-              <p>❌ {error}</p>
-            </div>
-          )}
+      {/* Error Display */}
+      {error && (
+        <div className="error-message">
+          <p>❌ {error}</p>
         </div>
       )}
 

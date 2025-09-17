@@ -23,6 +23,9 @@ function RecognitionResult({ recognition }) {
         <p className={`${isSuccess ? 'success-text' : 'failed-text'}`}>
           {isSuccess ? 'SUCCESS' : 'FAILED'}
         </p>
+        {isFailed && recognition.failure_reason && (
+          <p className="failure-reason">{recognition.failure_reason}</p>
+        )}
         <p className="time">{recognition.log_time || new Date().toLocaleTimeString()}</p>
       </div>
     </>

@@ -28,6 +28,23 @@ import models
 from database import SessionLocal, engine
 from Project import FaceRecognitionSystem
 
+# --- Helper function to log failed scans ---
+def log_failed_scan(db: Session, scanned_id: str, failure_type: str, failure_reason: str, image_path: str = None):
+    """Log a failed scan attempt to the database"""
+    try:
+        failed_scan = models.FailedScan(
+            scanned_id=scanned_id,
+            failure_type=failure_type,
+            failure_reason=failure_reason,
+            image_path=image_path
+        )
+        db.add(failed_scan)
+        db.commit()
+        print(f"📝 Logged failed scan: {failure_type} - {failure_reason}")
+    except Exception as e:
+        print(f"❌ Error logging failed scan: {e}")
+        db.rollback()
+
 # --- Database and App Initialization ---
 models.Base.metadata.create_all(bind=engine)
 app = FastAPI()
@@ -63,6 +80,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/database", StaticFiles(directory="database"), name="database")
 templates = Jinja2Templates(directory="templates")
 
 def get_db():
@@ -156,11 +174,17 @@ async def get_attendance_stats(date: str = None, db: Session = Depends(get_db)):
                 elif log.user.role.value == 'staff':
                     staff_entered += 1
         
+        # Get failed scans count for the same date
+        failed_scans = db.query(models.FailedScan).filter(
+            models.FailedScan.timestamp >= datetime.combine(date, datetime.min.time()),
+            models.FailedScan.timestamp < datetime.combine(date + timedelta(days=1), datetime.min.time())
+        ).count()
+        
         stats = {
             "total_entries": total_entries,
             "students_entered": students_entered,
             "staff_entered": staff_entered,
-            "failed_scans": 0  # We don't track failed scans in the database yet
+            "failed_scans": failed_scans
         }
         
         print(f"📊 Stats for {date}: {stats}")
@@ -174,6 +198,38 @@ async def get_attendance_stats(date: str = None, db: Session = Depends(get_db)):
             "staff_entered": 0,
             "failed_scans": 0
         }
+
+@app.get("/get_failed_scans")
+async def get_failed_scans(date: str = None, limit: int = 50, db: Session = Depends(get_db)):
+    """Get detailed failed scan information"""
+    try:
+        query = db.query(models.FailedScan)
+        
+        if date:
+            target_date = datetime.strptime(date, "%Y-%m-%d").date()
+            query = query.filter(
+                models.FailedScan.timestamp >= datetime.combine(target_date, datetime.min.time()),
+                models.FailedScan.timestamp < datetime.combine(target_date + timedelta(days=1), datetime.min.time())
+            )
+        
+        failed_scans = query.order_by(models.FailedScan.timestamp.desc()).limit(limit).all()
+        
+        result = []
+        for scan in failed_scans:
+            result.append({
+                "id": scan.id,
+                "scanned_id": scan.scanned_id,
+                "failure_type": scan.failure_type.value,
+                "failure_reason": scan.failure_reason,
+                "image_path": scan.image_path,
+                "timestamp": scan.timestamp.isoformat()
+            })
+        
+        return {"failed_scans": result, "count": len(result)}
+        
+    except Exception as e:
+        print(f"❌ Error fetching failed scans: {e}")
+        return {"failed_scans": [], "count": 0}
 
 @app.get("/export/csv")
 def export_logs_as_csv(db: Session = Depends(get_db)):
@@ -272,6 +328,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
     scanned_user = db.query(models.User).filter(models.User.id_no == id_no).first()
     if not scanned_user:
         print("❌ Final Result: FAIL (Scanned ID does not exist in database)")
+        log_failed_scan(db, id_no, "id_not_found", f"Scanned ID '{id_no}' does not exist in database")
         return {"status": "FAIL_ID_NOT_FOUND"}
     
     # Check if YOLOv8 detected any faces at all
@@ -284,11 +341,23 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
     
     if not faces_detected:
         print("❌ Final Result: FAIL (No face detected in image)")
+        log_failed_scan(db, id_no, "no_face_detected", "No face detected in the captured image")
         return {"status": "FAIL_NO_FACE"}
     
     if not recognized_user:
         print("❌ Final Result: MISMATCH (ID and face do not match)")
-        return {"status": "MISMATCH"}
+        log_failed_scan(db, id_no, "face_mismatch", f"Face detected but no matching user found for ID '{id_no}'")
+        return {
+            "status": "MISMATCH",
+            "scanned_user": {
+                "full_name": scanned_user.full_name,
+                "id_no": scanned_user.id_no,
+                "role": scanned_user.role.value,
+                "department": scanned_user.department,
+                "image_path": scanned_user.image_path,
+                "folder_name": scanned_user.folder_name
+            }
+        }
     
     if scanned_user.id == recognized_user.id:
         # --- UPDATE ATTENDANCE LOG ---
@@ -341,7 +410,18 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
         }
     else:
         print(f"❌ Final Result: MISMATCH (Scanned ID '{scanned_user.full_name}' but face is '{recognized_user.full_name}')")
-        return {"status": "MISMATCH"}
+        log_failed_scan(db, id_no, "face_mismatch", f"Scanned ID '{scanned_user.full_name}' but face belongs to '{recognized_user.full_name}'")
+        return {
+            "status": "MISMATCH",
+            "scanned_user": {
+                "full_name": scanned_user.full_name,
+                "id_no": scanned_user.id_no,
+                "role": scanned_user.role.value,
+                "department": scanned_user.department,
+                "image_path": scanned_user.image_path,
+                "folder_name": scanned_user.folder_name
+            }
+        }
 
 # --- Real-Time Recognition Logic (WebSocket) ---
 def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSocket, db: Session, distance_threshold: float):
@@ -389,7 +469,14 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
             total_entries_today = db.query(models.AttendanceLog).filter(models.AttendanceLog.log_date == today).count()
             student_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == 'Student').count()
             staff_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == 'Staff').count()
-            payload = {"stats": {"total_entries": total_entries_today, "students_entered": student_entries_today, "staff_entered": staff_entries_today}, "latest_scan": latest_scan_data}
+            
+            # Get failed scans count for today
+            failed_scans_today = db.query(models.FailedScan).filter(
+                models.FailedScan.timestamp >= datetime.combine(today, datetime.min.time()),
+                models.FailedScan.timestamp < datetime.combine(today + timedelta(days=1), datetime.min.time())
+            ).count()
+            
+            payload = {"stats": {"total_entries": total_entries_today, "students_entered": student_entries_today, "staff_entered": staff_entries_today, "failed_scans": failed_scans_today}, "latest_scan": latest_scan_data}
             if not shutdown_event.is_set():
                 asyncio.run_coroutine_threadsafe(websocket.send_json(payload), loop)
             time.sleep(0.1)
