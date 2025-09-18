@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from datetime import date, datetime, timedelta
 import io
 import csv
+import os
 
 from fastapi import File, UploadFile, Form
 import numpy as np
@@ -27,6 +28,7 @@ import auth
 import models
 from database import SessionLocal, engine
 from Project import FaceRecognitionSystem
+from image_utils import ImageJSONConverter
 
 # --- Helper function to log failed scans ---
 def log_failed_scan(db: Session, scanned_id: str, failure_type: str, failure_reason: str, image_path: str = None):
@@ -146,6 +148,40 @@ async def get_users(db: Session = Depends(get_db)):
         
     except Exception as e:
         print(f"❌ Error fetching users: {e}")
+        return []
+
+@app.get("/get_users_json")
+async def get_users_with_json_images(db: Session = Depends(get_db)):
+    """Get all users with images in JSON format (Base64 encoded)"""
+    try:
+        users = db.query(models.User).all()
+        user_list = []
+        
+        for user in users:
+            # Convert image to JSON format
+            image_json = None
+            if user.image_path:
+                # Construct full path to image file
+                image_file_path = f"database/{user.folder_name}/{user.folder_name}.jpg"
+                if os.path.exists(image_file_path):
+                    image_json = ImageJSONConverter.image_file_to_json(image_file_path)
+            
+            user_data = {
+                "id_no": user.id_no,
+                "full_name": user.full_name,
+                "role": user.role.value if user.role else "unknown",
+                "department": user.department,
+                "folder_name": user.folder_name,
+                "image_path": user.image_path,
+                "image_json": image_json  # New JSON image data
+            }
+            user_list.append(user_data)
+        
+        print(f"📋 Fetched {len(user_list)} users with JSON images")
+        return user_list
+        
+    except Exception as e:
+        print(f"❌ Error fetching users with JSON images: {e}")
         return []
 
 @app.get("/get_attendance_stats")
@@ -421,6 +457,163 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
                 "image_path": scanned_user.image_path,
                 "folder_name": scanned_user.folder_name
             }
+        }
+
+@app.post("/verify_json")
+async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFile = File(...), db: Session = Depends(get_db)):
+    """
+    Verify entry and return response with images in JSON format
+    Same as /verify endpoint but returns Base64 encoded images
+    """
+    print(f"\n--- JSON Verification Request Received ---")
+    print(f"Scanned ID No: {id_no}")
+    
+    # Use the same verification logic as the original verify endpoint
+    contents = await image.read()
+    nparr = np.frombuffer(contents, np.uint8)
+    frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+    
+    # Convert captured image to JSON format
+    captured_image_json = ImageJSONConverter.numpy_array_to_json(frame)
+    
+    recognized_user = None
+    try:
+        frame_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        results = face_system.detector(frame, verbose=False, imgsz=320)
+        
+        if results and results[0].boxes.data.tolist():
+            detections = results[0].boxes.data.tolist()
+            detection = detections[0]
+            x1, y1, x2, y2, confidence, _ = detection
+            
+            face_image = frame_pil.crop((int(x1), int(y1), int(x2), int(y2)))
+            current_embedding = face_system.get_embedding(face_image)
+            
+            if current_embedding is not None:
+                best_match_name, min_distance = None, float('inf')
+                
+                for name, known_embedding in face_system.known_face_embeddings.items():
+                    dist = (current_embedding - known_embedding).norm().item()
+                    if dist < min_distance:
+                        min_distance, best_match_name = dist, name
+                
+                if best_match_name and min_distance < 1.0:
+                    recognized_user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
+                    
+    except Exception as e:
+        print(f"Face recognition error: {e}")
+    
+    scanned_user = db.query(models.User).filter(models.User.id_no == id_no).first()
+    
+    if not scanned_user:
+        log_failed_scan(db, id_no, "id_not_found", f"Scanned ID '{id_no}' does not exist in database")
+        return {
+            "status": "FAIL_ID_NOT_FOUND",
+            "captured_image": captured_image_json,
+            "timestamp": datetime.now().isoformat()
+        }
+    
+    # Get user's image in JSON format
+    user_image_json = None
+    if scanned_user.image_path:
+        image_file_path = f"database/{scanned_user.folder_name}/{scanned_user.folder_name}.jpg"
+        if os.path.exists(image_file_path):
+            user_image_json = ImageJSONConverter.image_file_to_json(image_file_path)
+    
+    faces_detected = False
+    try:
+        if results and results[0].boxes.data.tolist():
+            faces_detected = True
+    except:
+        faces_detected = False
+    
+    if not faces_detected:
+        log_failed_scan(db, id_no, "no_face_detected", "No face detected in the captured image")
+        return {
+            "status": "FAIL_NO_FACE",
+            "captured_image": captured_image_json,
+            "scanned_user": {
+                "full_name": scanned_user.full_name,
+                "id_no": scanned_user.id_no,
+                "role": scanned_user.role.value,
+                "department": scanned_user.department,
+                "image_json": user_image_json
+            },
+            "timestamp": datetime.now().isoformat()
+        }
+    
+    if not recognized_user:
+        log_failed_scan(db, id_no, "face_mismatch", f"Face detected but no matching user found for ID '{id_no}'")
+        return {
+            "status": "MISMATCH",
+            "captured_image": captured_image_json,
+            "scanned_user": {
+                "full_name": scanned_user.full_name,
+                "id_no": scanned_user.id_no,
+                "role": scanned_user.role.value,
+                "department": scanned_user.department,
+                "image_json": user_image_json
+            },
+            "timestamp": datetime.now().isoformat()
+        }
+    
+    if scanned_user.id == recognized_user.id:
+        # Successful verification - log attendance
+        current_time = datetime.now()
+        today = date.today()
+        
+        open_log = db.query(models.AttendanceLog).filter(
+            models.AttendanceLog.user_id == recognized_user.id,
+            models.AttendanceLog.log_date == today,
+            models.AttendanceLog.time_out.is_(None)
+        ).first()
+        
+        if open_log:
+            open_log.time_out = current_time
+            db.commit()
+            status_message = "TIME OUT"
+            log_time = open_log.time_out.strftime("%I:%M:%S %p")
+        else:
+            new_log = models.AttendanceLog(
+                user_id=recognized_user.id,
+                time_in=current_time,
+                log_date=today
+            )
+            db.add(new_log)
+            db.commit()
+            status_message = "TIME IN"
+            log_time = new_log.time_in.strftime("%I:%M:%S %p")
+        
+        return {
+            "status": "SUCCESS",
+            "captured_image": captured_image_json,
+            "user": {
+                "full_name": recognized_user.full_name,
+                "id_no": recognized_user.id_no,
+                "role": recognized_user.role.value,
+                "department": recognized_user.department,
+                "image_json": user_image_json
+            },
+            "attendance": {
+                "action": status_message,
+                "time": log_time,
+                "date": today.strftime("%Y-%m-%d")
+            },
+            "timestamp": datetime.now().isoformat()
+        }
+    else:
+        log_failed_scan(db, id_no, "face_mismatch", f"Scanned ID '{scanned_user.full_name}' but face belongs to '{recognized_user.full_name}'")
+        return {
+            "status": "MISMATCH",
+            "captured_image": captured_image_json,
+            "scanned_user": {
+                "full_name": scanned_user.full_name,
+                "id_no": scanned_user.id_no,
+                "role": scanned_user.role.value,
+                "department": scanned_user.department,
+                "image_json": user_image_json
+            },
+            "timestamp": datetime.now().isoformat()
         }
 
 # --- Real-Time Recognition Logic (WebSocket) ---
