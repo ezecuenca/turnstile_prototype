@@ -10,19 +10,21 @@
 
 .login-box {
   background-color: #C2E3FF; /* Your specified login box color */
-  padding: 40px;
+  padding: 30px 40px 40px 40px;
   border-radius: 12px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
   width: 100%;
-  max-width: 420px;
+  max-width: 450px;
   text-align: center;
 }
 
-.login-box h1 {
-  margin-bottom: 30px;
-  color: #0A2647;
-  font-size: 28px;
-  font-weight: 600;
+.login-logo {
+  max-width: 200px;
+  height: auto;
+  margin-bottom: 25px;
+  display: block;
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .input-group {

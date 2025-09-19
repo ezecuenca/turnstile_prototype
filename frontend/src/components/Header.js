@@ -51,7 +51,7 @@ function Header({ onLogout }) {
   return (
     // This JSX now uses your exact class names: 'top-bar', 'logo-text', etc.
     <div className="top-bar">
-      <div className="logo-text">LOGO</div>
+      <img src="http://localhost:8000/static/images/FSUUlogo2.png" alt="FSUU Logo" className="header-logo" />
 
       <div className="user-section" ref={dropdownRef}>
         <div className="user-profile">

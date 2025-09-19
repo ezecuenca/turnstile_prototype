@@ -7,7 +7,7 @@
   right: 0;
   z-index: 1000;
 
-  height: 55px;
+  height: 65px;
   background: #0A2647 100%;
   color: white;
   display: flex;
@@ -16,8 +16,14 @@
   padding: 0 20px;
 }
 
-.top-bar .logo-text { font-weight: 600; font-size: 18px; letter-spacing: 0.5px; }
-.top-bar .user-section { display: flex; align-items: center; gap: 12px; }
+.header-logo {
+  height: 155px;
+  width: auto;
+  max-width: 500px;
+  margin-top: -10px;
+  margin-left: -20px;
+}
+.top-bar .user-section { display: flex; align-items: center; gap: 3px; }
 .top-bar .user-profile {
   width: 35px;
   height: 35px;
@@ -32,14 +38,17 @@
 }
 .top-bar .dropdown-btn {
   border: none;
-  color: #1e3a8a;
+  background: transparent;
+  color: #94a3b8;
   padding: 6px 10px;
   border-radius: 4px;
   cursor: pointer;
   font-size: 12px;
-  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
 }
-.top-bar .dropdown-btn:hover { background-color: #f1f5f9; }
+.top-bar .dropdown-btn:hover { 
+  background-color: rgba(148, 163, 184, 0.1);
+  color: #64748b;
+}
 
 .user-section {
   position: relative;

@@ -49,7 +49,7 @@ function Login({ onLoginSuccess }) {
   return (
     <div className="login-container">
       <div className="login-box">
-        <h1>Login</h1>
+        <img src="http://localhost:8000/static/images/LogoFSUU.png" alt="FSUU Logo" className="login-logo" />
         <form onSubmit={handleLogin}>
           <div className="input-group">
             <label htmlFor="username">Username</label>

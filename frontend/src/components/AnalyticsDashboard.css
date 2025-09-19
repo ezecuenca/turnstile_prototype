@@ -20,8 +20,8 @@
   justify-content: space-between;
   align-items: center;
   border-bottom: 1px solid #e2e8f0;
-  padding-bottom: 12px;
-  margin-bottom: 12px;
+  padding: 2px 0;
+  margin-bottom: 5px;
 }
 .analytics-header h1 {
   font-size: 28px;
