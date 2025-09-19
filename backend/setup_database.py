@@ -14,9 +14,9 @@ def create_database():
         # Connect to MySQL server without specifying database
         connection = pymysql.connect(
             host='localhost',
-            port=3307,
+            port=3306,
             user='root',
-            password='',
+            password='admin123',
             charset='utf8mb4'
         )
         
@@ -40,7 +40,7 @@ def create_tables():
     """Create all required tables using SQLAlchemy"""
     try:
         # Database connection string
-        DATABASE_URL = "mysql+pymysql://root:@localhost:3307/face_recognition"
+        DATABASE_URL = "mysql+pymysql://root:admin123@localhost:3306/face_recognition"
         engine = create_engine(DATABASE_URL)
         
         # Import models to register them with Base
@@ -65,7 +65,7 @@ def create_tables():
 def test_connection():
     """Test the database connection"""
     try:
-        DATABASE_URL = "mysql+pymysql://root:@localhost:3307/face_recognition"
+        DATABASE_URL = "mysql+pymysql://root:admin123@localhost:3306/face_recognition"
         engine = create_engine(DATABASE_URL)
         
         with engine.connect() as connection:

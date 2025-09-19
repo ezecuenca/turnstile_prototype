@@ -5,6 +5,7 @@ function RecognitionResult({ recognition }) {
   if (!recognition) {
     return null; // Don't render anything if there is no recognition
   }
+  
 
   // Determine if this is a success or failure case
   const isSuccess = recognition.status === 'TIME IN' || recognition.status === 'TIME OUT';
@@ -27,6 +28,12 @@ function RecognitionResult({ recognition }) {
           <p className="failure-reason">{recognition.failure_reason}</p>
         )}
         <p className="time">{recognition.log_time || new Date().toLocaleTimeString()}</p>
+        {recognition.isRFIDMode && recognition.rfid_uid && (
+          <div className="rfid-info">
+            <p className="rfid-uid">🆔 RFID: {recognition.rfid_uid}</p>
+            <p className="rfid-mode">RFID + Face Recognition</p>
+          </div>
+        )}
       </div>
     </>
   );

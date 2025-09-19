@@ -35,6 +35,11 @@ function Dashboard({ onLogout }) {
 
     ws.current.onmessage = (event) => {
       try {
+        // Skip RFID messages (plain text) - only process JSON messages
+        if (event.data.startsWith('RFID_DETECTED:') || event.data === 'RFID_CLIENT_ACK') {
+          return; // Ignore RFID messages
+        }
+        
         const data = JSON.parse(event.data);
         if (data.stats) {
           setStats(data.stats);

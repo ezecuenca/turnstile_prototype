@@ -4,6 +4,7 @@ import asyncio
 import cv2
 import time
 import threading
+import logging
 from fastapi import FastAPI, WebSocket, Request, Depends
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
@@ -17,6 +18,10 @@ import io
 import csv
 import os
 
+# Configure logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
 from fastapi import File, UploadFile, Form
 import numpy as np
 
@@ -29,6 +34,7 @@ import models
 from database import SessionLocal, engine
 from Project import FaceRecognitionSystem
 from image_utils import ImageJSONConverter
+from rfid_scanner import RFIDScanner
 
 # --- Helper function to log failed scans ---
 def log_failed_scan(db: Session, scanned_id: str, failure_type: str, failure_reason: str, image_path: str = None):
@@ -189,7 +195,7 @@ async def get_attendance_stats(date: str = None, db: Session = Depends(get_db)):
     """Get attendance statistics for a specific date"""
     try:
         if not date:
-            date = date.today()
+            date = datetime.today().date()
         else:
             date = datetime.strptime(date, "%Y-%m-%d").date()
         
@@ -271,15 +277,41 @@ async def get_failed_scans(date: str = None, limit: int = 50, db: Session = Depe
 def export_logs_as_csv(db: Session = Depends(get_db)):
     stream = io.StringIO()
     writer = csv.writer(stream)
+    
+    # Write attendance logs section
+    writer.writerow(["=== ATTENDANCE LOGS ==="])
     writer.writerow(["Log ID", "Full Name", "Role", "Department", "Date", "Time In", "Time Out"])
     logs = db.query(models.AttendanceLog).order_by(models.AttendanceLog.time_in.desc()).all()
     for log in logs:
-        # --- THIS IS THE FIX: Changed 'role..value' to 'role.value' ---
-        if log.user: writer.writerow(
-            [log.id, log.user.full_name, log.user.role.value, log.user.department, log.log_date.strftime("%Y-%m-%d"),
-             log.time_in.strftime("%I:%M:%S %p"), log.time_out.strftime("%I:%M:%S %p") if log.time_out else "N/A"])
+        if log.user: 
+            writer.writerow([
+                log.id, 
+                log.user.full_name, 
+                log.user.role.value, 
+                log.user.department, 
+                log.log_date.strftime("%Y-%m-%d"),
+                log.time_in.strftime("%I:%M:%S %p"), 
+                log.time_out.strftime("%I:%M:%S %p") if log.time_out else "N/A"
+            ])
+    
+    # Add empty row for separation
+    writer.writerow([])
+    
+    # Write failed scans section
+    writer.writerow(["=== FAILED SCANS ==="])
+    writer.writerow(["Scan ID", "Scanned ID", "Failure Type", "Failure Reason", "Timestamp"])
+    failed_scans = db.query(models.FailedScan).order_by(models.FailedScan.timestamp.desc()).all()
+    for scan in failed_scans:
+        writer.writerow([
+            scan.id,
+            scan.scanned_id,
+            scan.failure_type.value.replace('_', ' ').title(),
+            scan.failure_reason,
+            scan.timestamp.strftime("%Y-%m-%d %I:%M:%S %p")
+        ])
+    
     stream.seek(0)
-    headers = {"Content-Disposition": f"attachment; filename=attendance_log_{date.today().strftime('%Y-%m-%d')}.csv"}
+    headers = {"Content-Disposition": f"attachment; filename=attendance_and_failed_scans_{date.today().strftime('%Y-%m-%d')}.csv"}
     return StreamingResponse(stream, headers=headers, media_type="text/csv")
 
 @app.post("/token", response_model=schemas.Token)
@@ -327,6 +359,23 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
             detection = detections[0]  # Take first detection
             x1, y1, x2, y2, confidence, _ = detection
             print(f"Face detection box: ({x1:.1f}, {y1:.1f}, {x2:.1f}, {y2:.1f}), confidence: {confidence:.3f}")
+            
+            # ANTI-SPOOFING: Check if this is a live face
+            print("Running anti-spoofing liveness detection...")
+            is_live, liveness_reason = face_system.detect_liveness(frame, (x1, y1, x2, y2))
+            print(f"Liveness check result: {is_live} - {liveness_reason}")
+            
+            if not is_live:
+                print(f"🚫 SPOOFING DETECTED: {liveness_reason}")
+                # Log failed scan due to spoofing
+                log_failed_scan(db, id_no, "spoofing_detected", f"Photo/fake face detected - {liveness_reason}")
+                
+                return {
+                    "status": "FAIL_SPOOFING_DETECTED",
+                    "message": "Photo or fake face detected. Please use a live camera.",
+                    "failure_reason": f"Spoofing detected - {liveness_reason}",
+                    "timestamp": datetime.now().isoformat()
+                }
             
             face_image = frame_pil.crop((int(x1), int(y1), int(x2), int(y2)))
             print(f"Cropped face image size: {face_image.size}")
@@ -382,7 +431,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
     
     if not recognized_user:
         print("❌ Final Result: MISMATCH (ID and face do not match)")
-        log_failed_scan(db, id_no, "face_mismatch", f"Face detected but no matching user found for ID '{id_no}'")
+        log_failed_scan(db, id_no, "face_mismatch", f"Face mismatch - ID used ({id_no})")
         return {
             "status": "MISMATCH",
             "scanned_user": {
@@ -446,7 +495,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
         }
     else:
         print(f"❌ Final Result: MISMATCH (Scanned ID '{scanned_user.full_name}' but face is '{recognized_user.full_name}')")
-        log_failed_scan(db, id_no, "face_mismatch", f"Scanned ID '{scanned_user.full_name}' but face belongs to '{recognized_user.full_name}'")
+        log_failed_scan(db, id_no, "face_mismatch", f"Face mismatch - ID used ({id_no})")
         return {
             "status": "MISMATCH",
             "scanned_user": {
@@ -537,13 +586,14 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
                 "id_no": scanned_user.id_no,
                 "role": scanned_user.role.value,
                 "department": scanned_user.department,
+                "image_path": scanned_user.image_path,
                 "image_json": user_image_json
             },
             "timestamp": datetime.now().isoformat()
         }
     
     if not recognized_user:
-        log_failed_scan(db, id_no, "face_mismatch", f"Face detected but no matching user found for ID '{id_no}'")
+        log_failed_scan(db, id_no, "face_mismatch", f"Face mismatch - ID used ({id_no})")
         return {
             "status": "MISMATCH",
             "captured_image": captured_image_json,
@@ -552,6 +602,7 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
                 "id_no": scanned_user.id_no,
                 "role": scanned_user.role.value,
                 "department": scanned_user.department,
+                "image_path": scanned_user.image_path,
                 "image_json": user_image_json
             },
             "timestamp": datetime.now().isoformat()
@@ -592,6 +643,8 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
                 "id_no": recognized_user.id_no,
                 "role": recognized_user.role.value,
                 "department": recognized_user.department,
+                "image_path": recognized_user.image_path,
+                "image_path": scanned_user.image_path,
                 "image_json": user_image_json
             },
             "attendance": {
@@ -602,7 +655,7 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
             "timestamp": datetime.now().isoformat()
         }
     else:
-        log_failed_scan(db, id_no, "face_mismatch", f"Scanned ID '{scanned_user.full_name}' but face belongs to '{recognized_user.full_name}'")
+        log_failed_scan(db, id_no, "face_mismatch", f"Face mismatch - ID used ({id_no})")
         return {
             "status": "MISMATCH",
             "captured_image": captured_image_json,
@@ -611,6 +664,7 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
                 "id_no": scanned_user.id_no,
                 "role": scanned_user.role.value,
                 "department": scanned_user.department,
+                "image_path": scanned_user.image_path,
                 "image_json": user_image_json
             },
             "timestamp": datetime.now().isoformat()
@@ -626,18 +680,59 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
     cap = cv2.VideoCapture(0)
     if not cap.isOpened(): print("THREAD ERROR: Could not open video stream."); return
     print("THREAD INFO: Camera opened. Starting recognition loop.")
+    
     last_scan_times = {}
     COOLDOWN_SECONDS = 5
+    
+    # Add 3-second delay before first scan
+    print("THREAD INFO: Waiting 3 seconds before starting face recognition scanning...")
+    delay_start = time.time()
+    scanning_started = False
+    
     while not shutdown_event.is_set() and websocket.client_state.name == 'CONNECTED':
         ret, frame = cap.read()
         if not ret: time.sleep(0.1); continue
         latest_scan_data = None
+        
+        # Check if we're still in the 3-second delay period
+        if not scanning_started and time.time() - delay_start < 3:
+            # During delay period: send stats but don't process faces
+            today = date.today()
+            total_entries_today = db.query(models.AttendanceLog).filter(models.AttendanceLog.log_date == today).count()
+            student_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == 'Student').count()
+            staff_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == 'Staff').count()
+            failed_scans_today = db.query(models.FailedScan).filter(
+                models.FailedScan.timestamp >= datetime.combine(today, datetime.min.time()),
+                models.FailedScan.timestamp < datetime.combine(today + timedelta(days=1), datetime.min.time())
+            ).count()
+            
+            payload = {"stats": {"total_entries": total_entries_today, "students_entered": student_entries_today, "staff_entered": staff_entries_today, "failed_scans": failed_scans_today}, "latest_scan": None}
+            if not shutdown_event.is_set():
+                asyncio.run_coroutine_threadsafe(websocket.send_json(payload), loop)
+            time.sleep(0.1)
+            continue
+        elif not scanning_started:
+            print("THREAD INFO: Starting face recognition scanning now!")
+            # Reset anti-spoofing state for new session
+            face_system.reset_detection_state()
+            scanning_started = True
+            
         try:
             results = face_system.detector(frame, verbose=False, imgsz=320)
             frame_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
             best_match_name, min_distance = None, float('inf')
             for detection in results[0].boxes.data.tolist():
                 x1, y1, x2, y2, _, _ = detection
+                
+                # ANTI-SPOOFING: Check if this is a live face
+                is_live, liveness_reason = face_system.detect_liveness(frame, (x1, y1, x2, y2))
+                
+                if not is_live:
+                    print(f"🚫 SPOOFING DETECTED: {liveness_reason}")
+                    # Log failed scan due to spoofing
+                    log_failed_scan(db, "UNKNOWN", "spoofing_detected", f"Photo/fake face detected - {liveness_reason}")
+                    continue  # Skip this detection
+                
                 face_image = frame_pil.crop((int(x1), int(y1), int(x2), int(y2)))
                 current_embedding = face_system.get_embedding(face_image)
                 if current_embedding is not None:
@@ -684,10 +779,16 @@ async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)
     await websocket.accept()
     print("Client connected via WebSocket.")
     
-    # Wait for explicit start command from client
+    # Add to RFID connections for real-time updates
+    rfid_websocket_connections.add(websocket)
+    print(f"WebSocket connection added. Total connections: {len(rfid_websocket_connections)}")
+    
+    # Wait for messages from client
     try:
         while True:
             data = await websocket.receive_text()
+            print(f"Received WebSocket message: {data}")
+            
             if data == "START_RECOGNITION":
                 print("Starting face recognition thread...")
                 loop = asyncio.get_running_loop()
@@ -701,8 +802,143 @@ async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)
                 print("Stopping face recognition...")
                 shutdown_event.set()
                 break
+            elif data == "RFID_CLIENT_CONNECTED":
+                print("RFID client connected successfully!")
+                await websocket.send_text("RFID_CLIENT_ACK")
+            elif data == "pong":
+                print("Received pong from client")
     except Exception as e:
         print(f"Websocket connection error: {e}")
     finally:
         print("Client disconnected. Cleaning up.")
         shutdown_event.set()
+        rfid_websocket_connections.discard(websocket)
+        print(f"WebSocket connection removed. Total connections: {len(rfid_websocket_connections)}")
+
+# --- RFID Endpoints ---
+# Global RFID scanner instance and WebSocket connections
+rfid_scanner_instance = None
+rfid_websocket_connections = set()
+main_event_loop = None
+
+@app.on_event("startup")
+async def startup_event():
+    """Capture the main event loop on startup"""
+    global main_event_loop
+    main_event_loop = asyncio.get_running_loop()
+    print(f"Main event loop captured: {main_event_loop}")
+
+@app.get("/rfid/status")
+async def get_rfid_status():
+    """Get RFID scanner status"""
+    try:
+        if rfid_scanner_instance and rfid_scanner_instance.is_scanning:
+            status = rfid_scanner_instance.get_status()
+            return {
+                "status": "RFID scanner active",
+                "active": True,
+                "last_card_uid": status.get("last_card_uid"),
+                "reader_connected": status.get("reader_connected")
+            }
+        else:
+            return {"status": "RFID scanner not active", "active": False}
+    except Exception as e:
+        return {"error": str(e)}
+
+@app.post("/rfid/start")
+async def start_rfid_scanner():
+    """Start RFID scanner"""
+    global rfid_scanner_instance
+    try:
+        if rfid_scanner_instance and rfid_scanner_instance.is_scanning:
+            return {"message": "RFID scanner already running", "success": True}
+        
+        # Create callback function to broadcast to WebSocket connections
+        def on_card_detected(card_uid: str):
+            # Broadcast to all WebSocket connections
+            print(f"RFID card detected: {card_uid}. Broadcasting to {len(rfid_websocket_connections)} WebSocket connections.")
+            
+            # Use the stored main event loop to send WebSocket messages
+            if main_event_loop and not main_event_loop.is_closed():
+                for websocket in rfid_websocket_connections.copy():
+                    try:
+                        # Schedule the coroutine to run in the main event loop
+                        asyncio.run_coroutine_threadsafe(
+                            websocket.send_text(f"RFID_DETECTED:{card_uid}"), 
+                            main_event_loop
+                        )
+                        print(f"Sent RFID_DETECTED:{card_uid} to WebSocket")
+                    except Exception as e:
+                        logger.error(f"Error sending RFID data to WebSocket: {e}")
+                        rfid_websocket_connections.discard(websocket)
+            else:
+                print("Main event loop not available for WebSocket broadcast")
+        
+        # Create and start RFID scanner
+        rfid_scanner_instance = RFIDScanner(on_card_detected=on_card_detected)
+        if rfid_scanner_instance.start_scanning():
+            return {"message": "RFID scanner started", "success": True}
+        else:
+            return {"error": "Failed to start RFID scanner", "success": False}
+    except Exception as e:
+        return {"error": str(e), "success": False}
+
+@app.post("/rfid/stop")
+async def stop_rfid_scanner():
+    """Stop RFID scanner"""
+    global rfid_scanner_instance
+    try:
+        if rfid_scanner_instance:
+            rfid_scanner_instance.stop_scanning()
+            rfid_scanner_instance = None
+        return {"message": "RFID scanner stopped", "success": True}
+    except Exception as e:
+        return {"error": str(e), "success": False}
+
+@app.get("/rfid/detect")
+async def detect_rfid_card():
+    """Direct RFID card detection endpoint"""
+    global rfid_scanner_instance
+    try:
+        if rfid_scanner_instance and rfid_scanner_instance.is_scanning:
+            # Try to read a card directly
+            card_uid = rfid_scanner_instance.read_card_uid()
+            if card_uid:
+                return {
+                    "card_detected": True,
+                    "card_uid": card_uid,
+                    "success": True
+                }
+            else:
+                return {
+                    "card_detected": False,
+                    "success": True
+                }
+        else:
+            return {"error": "RFID scanner not active", "success": False}
+    except Exception as e:
+        return {"error": str(e), "success": False}
+
+@app.get("/users/by-rfid/{rfid_uid}")
+async def get_user_by_rfid(rfid_uid: str, db: Session = Depends(get_db)):
+    """Get user by RFID UID"""
+    try:
+        user = db.query(models.User).filter(models.User.rfid_uid == rfid_uid).first()
+        
+        if not user:
+            return {"error": "User not found", "success": False}
+        
+        user_data = {
+            "id_no": user.id_no,
+            "full_name": user.full_name,
+            "role": user.role.value,
+            "department": user.department,
+            "folder_name": user.folder_name,
+            "image_path": user.image_path,
+            "rfid_uid": user.rfid_uid
+        }
+        
+        return {"user": user_data, "success": True}
+        
+    except Exception as e:
+        return {"error": str(e), "success": False}

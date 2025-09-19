@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import StatCard from './StatCard';
 import RecognitionResult from './RecognitionResult';
+import RFIDScanner from './RFIDScanner';
 import './AnalyticsDashboard.css';
 
 function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
@@ -15,6 +16,11 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const [isLoading, setIsLoading] = useState(false);
   const [localStats, setLocalStats] = useState(stats);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  
+  // RFID Integration States
+  const [rfidDetected, setRfidDetected] = useState(null);
+  const [rfidUser, setRfidUser] = useState(null);
+  const [isRFIDMode, setIsRFIDMode] = useState(false);
   
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -75,11 +81,291 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     }
   };
 
-  const startCamera = async () => {
-    if (!selectedUserId) {
-      setError('Please select a user ID first');
-      return;
+  // RFID Integration Functions
+  const handleRFIDDetected = (rfidData) => {
+    console.log('🎉 RFID Card detected in dashboard:', rfidData);
+    setRfidDetected(rfidData.rfid_uid);
+    setRfidUser(rfidData.user);
+    setIsRFIDMode(true);
+    
+    // Auto-start face recognition for the detected user
+    if (rfidData.user) {
+      console.log('🚀 Starting face recognition for:', rfidData.user.full_name);
+      setSelectedUserId(rfidData.user.id_no);
+      startCameraForRFIDUser(rfidData.user);
+    } else {
+      console.error('❌ No user data in RFID detection');
     }
+  };
+
+  const handleRFIDError = (error) => {
+    console.error('RFID Error:', error);
+    setError(`RFID Scanner Error: ${error}`);
+  };
+
+  const startCameraForRFIDUser = async (user) => {
+    try {
+      setError(null);
+      setIsLoading(true);
+      
+      // Clear any existing test result
+      setTestResult(null);
+
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        video: { 
+          width: 640, 
+          height: 480,
+          facingMode: 'user'
+        } 
+      });
+      
+      console.log('Camera access granted for RFID user:', user.full_name);
+      
+      // Open camera in separate window
+      const cameraWindow = window.open('', 'cameraWindow', 'width=500,height=450,resizable=yes,scrollbars=no');
+      
+      if (!cameraWindow) {
+        throw new Error('Popup blocked. Please allow popups for this site.');
+      }
+
+      // Store window reference
+      cameraWindowRef.current = cameraWindow;
+      setIsCapturing(true);
+      streamRef.current = stream;
+      
+      // Create camera window content
+      cameraWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>RFID + Face Recognition - ${user.full_name}</title>
+          <style>
+            body { 
+              font-family: Arial, sans-serif; 
+              margin: 0; 
+              padding: 20px; 
+              background: #f5f5f5;
+              text-align: center;
+            }
+            .camera-container {
+              background: white;
+              border-radius: 10px;
+              padding: 20px;
+              box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            }
+            h2 { color: #0A2647; margin-bottom: 15px; }
+            video { 
+              width: 400px; 
+              height: 300px; 
+              border-radius: 8px; 
+              border: 2px solid #ddd; 
+            }
+            .controls { margin-top: 15px; }
+            .btn-danger { 
+              background: #dc3545; 
+              color: white; 
+              border: none; 
+              padding: 10px 20px; 
+              border-radius: 5px; 
+              cursor: pointer; 
+              font-size: 14px;
+            }
+            .btn-danger:hover { background: #c82333; }
+            .status { 
+              margin-top: 15px; 
+              padding: 10px; 
+              background: #d4edda; 
+              color: #155724; 
+              border-radius: 5px; 
+            }
+            .user-info {
+              background: #e3f2fd;
+              padding: 10px;
+              border-radius: 5px;
+              margin-bottom: 15px;
+              color: #0A2647;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="camera-container">
+            <h2>🎥 RFID + Face Recognition</h2>
+            <div class="user-info">
+              <strong>User:</strong> ${user.full_name}<br>
+              <strong>ID:</strong> ${user.id_no}<br>
+              <strong>Role:</strong> ${user.role}<br>
+              <strong>RFID:</strong> ${rfidDetected}
+            </div>
+            <video id="cameraVideo" autoplay playsInline muted></video>
+            <div class="controls">
+              <button id="closeBtn" class="btn-danger">❌ Close</button>
+            </div>
+            <div class="status">
+              <p>✅ Camera is active - Single capture in 2 seconds</p>
+            </div>
+          </div>
+        </body>
+        </html>
+      `);
+      
+      cameraWindow.document.close();
+      
+      cameraWindow.onload = () => {
+        const video = cameraWindow.document.getElementById('cameraVideo');
+        const closeBtn = cameraWindow.document.getElementById('closeBtn');
+        
+        video.srcObject = stream;
+        
+        closeBtn.onclick = () => {
+          stopCamera();
+          cameraWindow.close();
+        };
+        
+        cameraWindow.onbeforeunload = () => {
+          stopCamera();
+        };
+        
+        // Start auto-capture for RFID user
+        startAutoCaptureForRFID(user);
+      };
+      
+      setIsLoading(false);
+      
+    } catch (error) {
+      console.error('Camera error:', error);
+      setIsLoading(false);
+      
+      if (error.name === 'NotAllowedError') {
+        setError('Camera permission denied. Please allow camera access and try again.');
+      } else if (error.name === 'NotFoundError') {
+        setError('No camera found. Please connect a camera and try again.');
+      } else if (error.name === 'NotSupportedError') {
+        setError('Camera not supported in this browser. Please try a different browser.');
+      } else {
+        setError(`Camera error: ${error.message}`);
+      }
+    }
+  };
+
+  const startAutoCaptureForRFID = (user) => {
+    if (captureIntervalRef.current) {
+      clearInterval(captureIntervalRef.current);
+    }
+
+    // Single capture after 2 seconds (give user time to position)
+    captureIntervalRef.current = setTimeout(() => {
+      const video = cameraWindowRef.current?.document.getElementById('cameraVideo');
+      if (video && video.readyState === 4) {
+        captureImageFromVideoRFID(video, user);
+      }
+    }, 2000); // Single capture after 2 seconds
+  };
+
+  const captureImageFromVideoRFID = (videoElement, user) => {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    
+    canvas.width = videoElement.videoWidth;
+    canvas.height = videoElement.videoHeight;
+    
+    ctx.drawImage(videoElement, 0, 0);
+    
+    canvas.toBlob(async (blob) => {
+      if (blob) {
+        const formData = new FormData();
+        formData.append('image', blob, 'capture.jpg');
+        formData.append('id_no', user.id_no);
+        
+        try {
+          const response = await fetch('http://localhost:8000/verify', {
+            method: 'POST',
+            body: formData,
+          });
+          
+          const result = await response.json();
+          console.log('RFID Face verification result:', result);
+          
+          // Format result for RFID user
+          const formattedResult = formatRFIDTestResult(result, user);
+          setTestResult(formattedResult);
+          
+          // Clear RFID mode and result after successful verification
+          if (result.status === 'SUCCESS') {
+            setTimeout(() => {
+              setIsRFIDMode(false);
+              setRfidDetected(null);
+              setRfidUser(null);
+              setSelectedUserId('');
+              setTestResult(null); // Clear the recognition result after 3 seconds
+            }, 3000);
+          } else {
+            // For failed attempts, clear after 3 seconds
+            setTimeout(() => {
+              setTestResult(null);
+            }, 3000);
+          }
+          
+          // Update stats
+          fetchCurrentStats();
+          
+        } catch (error) {
+          console.error('RFID verification error:', error);
+          setError('Face verification failed. Please try again.');
+        }
+      }
+    }, 'image/jpeg', 0.8);
+  };
+
+  const formatRFIDTestResult = (result, rfidUser) => {
+    const currentTime = new Date().toLocaleTimeString();
+    
+    if (result.status === 'SUCCESS') {
+      const formattedResult = {
+        status: result.attendance?.action || 'TIME IN', // Use actual attendance action (TIME IN/TIME OUT)
+        full_name: result.user?.full_name || 'Unknown',
+        id_no: result.user?.id_no || 'Unknown',
+        department: result.user?.department || 'Unknown',
+        role: result.user?.role || 'Unknown',
+        image_path: result.user?.image_path || '/static/images/placeholder.jpg',
+        log_time: result.attendance?.time || currentTime,
+        isRFIDMode: true,
+        rfid_uid: rfidDetected
+      };
+        return formattedResult;
+    } else if (result.status === 'MISMATCH') {
+      return {
+        status: 'FAILED', // RecognitionResult expects 'FAILED' for failures
+        full_name: result.scanned_user.full_name,
+        id_no: result.scanned_user.id_no,
+        department: result.scanned_user.department,
+        role: result.scanned_user.role,
+        image_path: result.scanned_user.image_path,
+        log_time: currentTime,
+        failure_reason: `Face mismatch - ID used (${result.scanned_user.id_no})`,
+        isRFIDMode: true,
+        rfid_uid: rfidDetected
+      };
+    } else {
+      return {
+        status: 'FAILED', // RecognitionResult expects 'FAILED' for failures
+        full_name: rfidUser.full_name,
+        id_no: rfidUser.id_no,
+        department: rfidUser.department,
+        role: rfidUser.role,
+        image_path: rfidUser.image_path,
+        log_time: currentTime,
+        failure_reason: 'No face detected',
+        isRFIDMode: true,
+        rfid_uid: rfidDetected
+      };
+    }
+  };
+
+  // Manual camera functions removed - only RFID-triggered camera is used now
+  const startCamera = async () => {
+    // This function is no longer used - camera is only triggered by RFID detection
+    console.log('Manual camera start disabled - use RFID detection instead');
+    return;
 
     setError(null); // Clear previous errors
     setTestResult(null); // Clear previous test results
@@ -248,8 +534,10 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     setIsCapturing(false);
   };
 
+  // Manual capture functions removed - only RFID-triggered capture is used now
   const captureImage = () => {
-    if (!videoRef.current || !canvasRef.current || !selectedUserId) return;
+    console.log('Manual capture disabled - use RFID detection instead');
+    return;
 
     const video = videoRef.current;
     const canvas = canvasRef.current;
@@ -315,11 +603,10 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     }, 2000);
   };
 
+  // Manual test functions removed - only RFID-triggered testing is used now
   const testFaceRecognition = async (imageBlob) => {
-    if (!selectedUserId) {
-      setError('Please select a user ID first');
-      return;
-    }
+    console.log('Manual face recognition test disabled - use RFID detection instead');
+    return;
 
     setIsLoading(true);
     setError(null);
@@ -356,6 +643,11 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
 
   const formatTestResultForRecognitionResult = () => {
     if (!testResult) return null;
+
+    // Handle RFID results (already formatted by formatRFIDTestResult)
+    if (testResult.isRFIDMode) {
+      return testResult;
+    }
 
     switch (testResult.status) {
       case 'SUCCESS':
@@ -395,6 +687,16 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           image_path: '/static/images/placeholder.jpg',
           status: 'FAILED',
           failure_reason: 'ID NOT FOUND',
+          log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
+        };
+      case 'FAIL_SPOOFING_DETECTED':
+        return {
+          full_name: 'XXXXXXXXXX',
+          id_no: 'XXXXXXXXXX',
+          department: 'PHOTO DETECTED',
+          image_path: '/static/images/placeholder.jpg',
+          status: 'FAILED',
+          failure_reason: 'PHOTO/FAKE FACE DETECTED',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       default:
@@ -437,39 +739,13 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         <div className="analytics-header-top">
           <h1>ANALYTICS</h1>
           <div className="actions">
-            {/* Face Recognition Controls */}
-            <div className="face-recognition-controls-inline">
-              <div className="id-selection">
-                <select 
-                  id="userSelect"
-                  value={selectedUserId} 
-                  onChange={(e) => setSelectedUserId(e.target.value)}
-                  className="user-dropdown"
-                >
-                  <option value="">-- Select User --</option>
-                  {users.map(user => (
-                    <option key={user.id_no} value={user.id_no}>
-                      {user.full_name} ({user.id_no})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="camera-controls">
-                {!isCapturing ? (
-                  <button 
-                    className="btn btn-primary btn-small"
-                    onClick={startCamera}
-                    disabled={!selectedUserId || isLoading}
-                  >
-                    {isLoading ? '🔄' : '🎥'}
-                  </button>
-                ) : (
-                  <button className="btn btn-danger btn-small" onClick={stopCamera}>
-                    🛑
-                  </button>
-                )}
-              </div>
+            {/* RFID Status */}
+            <div className="rfid-status">
+              {isRFIDMode ? (
+                <span className="rfid-active">🆔 RFID Mode Active</span>
+              ) : (
+                <span className="rfid-inactive">🆔 RFID Scanner Ready</span>
+              )}
             </div>
             
             <button className="icon-btn" onClick={onExport} title="Export Audit Log">
@@ -490,6 +766,12 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           <p>❌ {error}</p>
         </div>
       )}
+
+      {/* RFID Scanner Component */}
+      <RFIDScanner 
+        onRFIDDetected={handleRFIDDetected}
+        onError={handleRFIDError}
+      />
 
       <div className="stat-cards">
         <StatCard icon="fa-clipboard-list" title="TOTAL ENTRIES" value={localStats.total_entries ?? 0} type="total" />

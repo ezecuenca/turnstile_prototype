@@ -18,6 +18,7 @@ class FailureTypeEnum(Enum):
     multiple_faces = "multiple_faces"
     poor_image_quality = "poor_image_quality"
     system_error = "system_error"
+    spoofing_detected = "spoofing_detected"  # Anti-spoofing detection
 
 
 class User(Base):  # <--- RENAMED from Person to User
@@ -29,6 +30,7 @@ class User(Base):  # <--- RENAMED from Person to User
     role = Column(SQLAlchemyEnum(RoleEnum), nullable=False)
     department = Column(String(100), nullable=False)
     image_path = Column(String(255), nullable=False)
+    rfid_uid = Column(String(20), unique=True, nullable=True)  # RFID card UID
 
     logs = relationship("AttendanceLog", back_populates="user")  # <--- CHANGED from "person" to "user"
 
