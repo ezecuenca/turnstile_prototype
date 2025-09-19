@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import './Login.css';
+import ForgotPassword from './ForgotPassword';
 
 // This component now receives a prop called `onLoginSuccess`
 function Login({ onLoginSuccess }) {
@@ -10,6 +11,7 @@ function Login({ onLoginSuccess }) {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
 
   const handleLogin = async (event) => {
     event.preventDefault();
@@ -46,17 +48,29 @@ function Login({ onLoginSuccess }) {
     }
   };
 
+  const handleForgotPassword = () => {
+    setShowForgotPassword(true);
+  };
+
+  const handleBackToLogin = () => {
+    setShowForgotPassword(false);
+  };
+
+  if (showForgotPassword) {
+    return <ForgotPassword onBackToLogin={handleBackToLogin} />;
+  }
+
   return (
     <div className="login-container">
       <div className="login-box">
         <img src="http://localhost:8000/static/images/LogoFSUU.png" alt="FSUU Logo" className="login-logo" />
         <form onSubmit={handleLogin}>
           <div className="input-group">
-            <label htmlFor="username">Username</label>
+            <label htmlFor="username">Username or Email</label>
             <input
               id="username"
               type="text"
-              placeholder="Type your username"
+              placeholder="Type your username or email"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               required
@@ -84,7 +98,7 @@ function Login({ onLoginSuccess }) {
             </div>
           </div>
           {error && <p className="error-message">{error}</p>}
-          <a href="#" className="forgot-password">Forgot Password?</a>
+          <button type="button" className="forgot-password" onClick={handleForgotPassword}>Forgot Password?</button>
           <button type="submit" className="login-btn" disabled={isLoading}>
             {isLoading ? 'Logging In...' : 'Log In'}
           </button>

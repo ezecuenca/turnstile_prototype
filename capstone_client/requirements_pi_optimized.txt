@@ -1,0 +1,16 @@
+# Optimized requirements for Raspberry Pi
+# Lightweight version - Pi only needs camera capture and network communication
+
+# Core dependencies
+requests==2.32.4
+Pillow==11.0.0
+opencv-python==4.12.0.88
+
+# Optional: For better camera performance on Pi
+picamera2==0.3.13
+
+# System utilities
+psutil==7.0.0
+
+# Note: Heavy ML libraries (torch, facenet, ultralytics) 
+# are NOT needed on Pi since face recognition runs on laptop server

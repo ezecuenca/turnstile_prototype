@@ -316,12 +316,53 @@ def export_logs_as_csv(db: Session = Depends(get_db)):
 
 @app.post("/token", response_model=schemas.Token)
 async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+    # Try to find admin by username first, then by email
     admin = db.query(models.Admin).filter(models.Admin.username == form_data.username).first()
+    if not admin:
+        admin = db.query(models.Admin).filter(models.Admin.email == form_data.username).first()
+    
     if not admin or not auth.verify_password(form_data.password, admin.hashed_password):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username/email or password", headers={"WWW-Authenticate": "Bearer"})
     access_token_expires = timedelta(minutes=auth.ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = auth.create_access_token(data={"sub": admin.username}, expires_delta=access_token_expires)
     return {"access_token": access_token, "token_type": "bearer"}
+
+@app.post("/verify-email")
+async def verify_email(email: str = Form(...), db: Session = Depends(get_db)):
+    """Verify if email exists in admin database"""
+    try:
+        admin = db.query(models.Admin).filter(models.Admin.email == email).first()
+        if not admin:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Email not found")
+        
+        return {"message": "Email verified successfully", "username": admin.username}
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+
+@app.post("/reset-password")
+async def reset_password(email: str = Form(...), new_password: str = Form(...), db: Session = Depends(get_db)):
+    """Reset admin password after email verification"""
+    try:
+        # Find admin by email
+        admin = db.query(models.Admin).filter(models.Admin.email == email).first()
+        if not admin:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Email not found")
+        
+        # Hash the new password
+        hashed_password = auth.get_password_hash(new_password)
+        
+        # Update the password in database
+        admin.hashed_password = hashed_password
+        db.commit()
+        
+        return {"message": "Password updated successfully"}
+        
+    except Exception as e:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
 
 # --- HARDWARE INTEGRATION ENDPOINTS ---
 @app.post("/ping_test")

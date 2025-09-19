@@ -2,10 +2,12 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import './Header.css'; // This now correctly uses your existing CSS file
+import LogoutModal from './LogoutModal';
 
 // The component receives the onLogout function from its parent (Dashboard.js)
 function Header({ onLogout }) {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
   const dropdownRef = useRef(null); // Used to detect clicks outside the dropdown
 
   // Toggles the dropdown menu's visibility
@@ -15,20 +17,19 @@ function Header({ onLogout }) {
 
   // Handles the logout process
   const handleLogout = () => {
-    // 1. Show a confirmation dialog to the user
-    const isConfirmed = window.confirm("Are you sure you want to log out?");
-
-    // 2. If the user clicks "OK", proceed
-    if (isConfirmed) {
-      console.log("Logout confirmed!");
-      // 3. Call the onLogout function passed from App.js
-      onLogout();
-    } else {
-      console.log("Logout cancelled.");
-    }
-
-    // Always close the dropdown after an action
+    setShowLogoutModal(true);
     setIsDropdownOpen(false);
+  };
+
+  const handleLogoutConfirm = () => {
+    console.log("Logout confirmed!");
+    setShowLogoutModal(false);
+    onLogout();
+  };
+
+  const handleLogoutCancel = () => {
+    console.log("Logout cancelled.");
+    setShowLogoutModal(false);
   };
 
   // This effect hook handles closing the dropdown when clicking outside of it
@@ -50,27 +51,35 @@ function Header({ onLogout }) {
 
   return (
     // This JSX now uses your exact class names: 'top-bar', 'logo-text', etc.
-    <div className="top-bar">
-      <img src="http://localhost:8000/static/images/FSUUlogo2.png" alt="FSUU Logo" className="header-logo" />
+    <>
+      <div className="top-bar">
+        <img src="http://localhost:8000/static/images/FSUUlogo2.png" alt="FSUU Logo" className="header-logo" />
 
-      <div className="user-section" ref={dropdownRef}>
-        <div className="user-profile">
-            <i className="fas fa-user"></i>
-        </div>
-        <button className="dropdown-btn" onClick={toggleDropdown}>
-          ▼
-        </button>
-
-        {/* The dropdown menu is only rendered if isDropdownOpen is true */}
-        {isDropdownOpen && (
-          <div className="dropdown-menu">
-            <button className="dropdown-item" onClick={handleLogout}>
-              <i className="fas fa-sign-out-alt"></i> Logout
-            </button>
+        <div className="user-section" ref={dropdownRef}>
+          <div className="user-profile">
+              <i className="fas fa-user"></i>
           </div>
-        )}
+          <button className="dropdown-btn" onClick={toggleDropdown}>
+            ▼
+          </button>
+
+          {/* The dropdown menu is only rendered if isDropdownOpen is true */}
+          {isDropdownOpen && (
+            <div className="dropdown-menu">
+              <button className="dropdown-item" onClick={handleLogout}>
+                <i className="fas fa-sign-out-alt"></i> Logout
+              </button>
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+
+      <LogoutModal 
+        isOpen={showLogoutModal}
+        onConfirm={handleLogoutConfirm}
+        onCancel={handleLogoutCancel}
+      />
+    </>
   );
 }
 
