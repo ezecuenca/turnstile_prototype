@@ -92,7 +92,22 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     if (rfidData.user) {
       console.log('🚀 Starting face recognition for:', rfidData.user.full_name);
       setSelectedUserId(rfidData.user.id_no);
-      startCameraForRFIDUser(rfidData.user);
+      
+      // If camera is already open (preview mode), just start recognition
+      if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
+        console.log('📹 Camera already open, starting face recognition...');
+        startAutoCaptureForRFID(rfidData.user);
+        
+        // Update camera window status
+        const statusElement = cameraWindowRef.current.document.querySelector('.status');
+        if (statusElement) {
+          statusElement.innerHTML = `<p>✅ RFID detected! Starting face recognition for ${rfidData.user.full_name}</p>`;
+          statusElement.className = 'status';
+        }
+      } else {
+        // Camera not open, start full camera flow
+        startCameraForRFIDUser(rfidData.user);
+      }
     } else {
       console.error('❌ No user data in RFID detection');
     }
@@ -101,6 +116,137 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const handleRFIDError = (error) => {
     console.error('RFID Error:', error);
     setError(`RFID Scanner Error: ${error}`);
+  };
+
+  const handleStartRFIDScanning = async () => {
+    console.log('🎥 Opening camera preview for RFID scanning...');
+    try {
+      setError(null);
+      setIsLoading(true);
+      
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        video: { 
+          width: 640, 
+          height: 480,
+          facingMode: 'user'
+        } 
+      });
+      
+      console.log('Camera access granted for RFID preview');
+      
+      // Open camera in separate window (preview mode)
+      const cameraWindow = window.open('', 'cameraWindow', 'width=500,height=450,resizable=yes,scrollbars=no');
+      
+      if (!cameraWindow) {
+        throw new Error('Popup blocked. Please allow popups for this site.');
+      }
+
+      // Store window reference
+      cameraWindowRef.current = cameraWindow;
+      setIsCapturing(true);
+      streamRef.current = stream;
+      
+      // Create camera window content (preview mode)
+      cameraWindow.document.write(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <title>RFID Scanner - Camera Preview</title>
+          <style>
+            body { 
+              font-family: Arial, sans-serif; 
+              margin: 0; 
+              padding: 20px; 
+              background: #f5f5f5;
+              text-align: center;
+            }
+            .container {
+              background: white;
+              border-radius: 10px;
+              padding: 20px;
+              box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            }
+            video {
+              width: 100%;
+              max-width: 400px;
+              height: auto;
+              border-radius: 8px;
+              margin: 10px 0;
+            }
+            .btn-danger {
+              background: #dc3545;
+              color: white;
+              border: none;
+              padding: 10px 20px;
+              border-radius: 5px;
+              cursor: pointer;
+              font-size: 14px;
+            }
+            .btn-danger:hover {
+              background: #c82333;
+            }
+            .status {
+              margin: 10px 0;
+              padding: 10px;
+              border-radius: 5px;
+              background: #e3f2fd;
+              color: #1976d2;
+            }
+            .waiting {
+              background: #fff3cd;
+              color: #856404;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="container">
+            <h3>🎥 RFID Scanner - Camera Preview</h3>
+            <video id="cameraVideo" autoplay playsInline muted></video>
+            <div class="controls">
+              <button id="closeBtn" class="btn-danger">❌ Close</button>
+            </div>
+            <div class="status waiting">
+              <p>⏳ Waiting for RFID card... Tap your card to start face recognition</p>
+            </div>
+          </div>
+        </body>
+        </html>
+      `);
+      
+      cameraWindow.document.close();
+      
+      cameraWindow.onload = () => {
+        const video = cameraWindow.document.getElementById('cameraVideo');
+        const closeBtn = cameraWindow.document.getElementById('closeBtn');
+        
+        video.srcObject = stream;
+        
+        closeBtn.onclick = () => {
+          stopCamera();
+          cameraWindow.close();
+        };
+        
+        cameraWindow.onbeforeunload = () => {
+          stopCamera();
+        };
+      };
+      
+      setIsLoading(false);
+      
+    } catch (error) {
+      console.error('Camera preview error:', error);
+      setIsLoading(false);
+      
+      if (error.name === 'NotAllowedError') {
+        setError('Camera permission denied. Please allow camera access and try again.');
+      } else if (error.name === 'NotFoundError') {
+        setError('No camera found. Please connect a camera and try again.');
+      } else if (error.name === 'NotSupportedError') {
+        setError('Camera not supported in this browser. Please try a different browser.');
+      } else {
+        setError(`Camera error: ${error.message}`);
+      }
+    }
   };
 
   const startCameraForRFIDUser = async (user) => {
@@ -739,14 +885,11 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         <div className="analytics-header-top">
           <h1>ANALYTICS</h1>
           <div className="actions">
-            {/* RFID Status */}
-            <div className="rfid-status">
-              {isRFIDMode ? (
-                <span className="rfid-active">🆔 RFID Mode Active</span>
-              ) : (
-                <span className="rfid-inactive">🆔 RFID Scanner Ready</span>
-              )}
-            </div>
+            <RFIDScanner 
+              onRFIDDetected={handleRFIDDetected}
+              onError={handleRFIDError}
+              onStartScanning={handleStartRFIDScanning}
+            />
             
             <button className="icon-btn" onClick={onExport} title="Export Audit Log">
               <i className="fas fa-file-export"></i>
@@ -767,11 +910,6 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         </div>
       )}
 
-      {/* RFID Scanner Component */}
-      <RFIDScanner 
-        onRFIDDetected={handleRFIDDetected}
-        onError={handleRFIDError}
-      />
 
       <div className="stat-cards">
         <StatCard icon="fa-clipboard-list" title="TOTAL ENTRIES" value={localStats.total_entries ?? 0} type="total" />

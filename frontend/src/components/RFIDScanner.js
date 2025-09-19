@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './RFIDScanner.css';
 
-function RFIDScanner({ onRFIDDetected, onError }) {
+function RFIDScanner({ onRFIDDetected, onError, onStartScanning }) {
   const [isScanning, setIsScanning] = useState(false);
   const [lastCardUID, setLastCardUID] = useState(null);
   const [scanStatus, setScanStatus] = useState('Ready to scan');
@@ -41,6 +41,11 @@ function RFIDScanner({ onRFIDDetected, onError }) {
       if (response.ok) {
         setScanStatus('RFID scanner started - Place card on reader');
         setIsConnected(true);
+        
+        // Notify parent component that scanning started (to open camera)
+        if (onStartScanning) {
+          onStartScanning();
+        }
         
         // WebSocket connection is already established in useEffect
       } else {
@@ -169,16 +174,6 @@ function RFIDScanner({ onRFIDDetected, onError }) {
 
   return (
     <div className="rfid-scanner">
-      <div className="rfid-header">
-        <h3>🆔 RFID Card Scanner</h3>
-        <div className="rfid-status">
-          <span className={`status-indicator ${isConnected ? 'connected' : 'disconnected'}`}>
-            {isConnected ? '🟢' : '🔴'}
-          </span>
-          <span className="status-text">{scanStatus}</span>
-        </div>
-      </div>
-      
       <div className="rfid-controls">
         {!isScanning ? (
           <button 
@@ -197,25 +192,6 @@ function RFIDScanner({ onRFIDDetected, onError }) {
             🛑 Stop RFID Scanner
           </button>
         )}
-      </div>
-      
-      {lastCardUID && (
-        <div className="last-card-info">
-          <h4>Last Detected Card:</h4>
-          <div className="card-details">
-            <span className="card-uid">UID: {lastCardUID}</span>
-          </div>
-        </div>
-      )}
-      
-      <div className="rfid-instructions">
-        <h4>📋 Instructions:</h4>
-        <ol>
-          <li>Click "Start RFID Scanner"</li>
-          <li>Place an RFID card on the reader</li>
-          <li>System will detect the card and identify the user</li>
-          <li>Face recognition will start automatically</li>
-        </ol>
       </div>
     </div>
   );

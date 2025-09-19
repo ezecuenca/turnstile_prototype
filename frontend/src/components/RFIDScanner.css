@@ -1,51 +1,9 @@
 .rfid-scanner {
-  background: #f8f9fa;
-  border: 1px solid #e9ecef;
-  border-radius: 8px;
-  padding: 20px;
   margin-bottom: 20px;
-}
-
-.rfid-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 15px;
-}
-
-.rfid-header h3 {
-  margin: 0;
-  color: #0A2647;
-  font-size: 1.2em;
-}
-
-.rfid-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.status-indicator {
-  font-size: 1.2em;
-}
-
-.status-indicator.connected {
-  color: #28a745;
-}
-
-.status-indicator.disconnected {
-  color: #dc3545;
-}
-
-.status-text {
-  font-size: 0.9em;
-  color: #6c757d;
-  font-weight: 500;
 }
 
 .rfid-controls {
   text-align: center;
-  margin-bottom: 20px;
 }
 
 .btn {
@@ -83,75 +41,9 @@
   transform: translateY(-1px);
 }
 
-.last-card-info {
-  background: #e3f2fd;
-  border: 1px solid #bbdefb;
-  border-radius: 5px;
-  padding: 15px;
-  margin-bottom: 20px;
-}
-
-.last-card-info h4 {
-  margin: 0 0 10px 0;
-  color: #0A2647;
-  font-size: 1em;
-}
-
-.card-details {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.card-uid {
-  font-family: 'Courier New', monospace;
-  font-size: 1.1em;
-  font-weight: bold;
-  color: #1976d2;
-  background: #f5f5f5;
-  padding: 5px 10px;
-  border-radius: 3px;
-  border: 1px solid #ddd;
-}
-
-.rfid-instructions {
-  background: #fff3cd;
-  border: 1px solid #ffeaa7;
-  border-radius: 5px;
-  padding: 15px;
-}
-
-.rfid-instructions h4 {
-  margin: 0 0 10px 0;
-  color: #856404;
-  font-size: 1em;
-}
-
-.rfid-instructions ol {
-  margin: 0;
-  padding-left: 20px;
-  color: #856404;
-}
-
-.rfid-instructions li {
-  margin-bottom: 5px;
-  line-height: 1.4;
-}
-
 /* Responsive design */
 @media (max-width: 768px) {
-  .rfid-header {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 10px;
-  }
-  
-  .rfid-status {
-    align-self: flex-end;
-  }
-  
   .btn {
     width: 100%;
-    margin-bottom: 10px;
   }
 }

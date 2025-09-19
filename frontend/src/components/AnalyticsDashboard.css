@@ -158,34 +158,6 @@
   to { transform: rotate(360deg); }
 }
 
-/* RFID Status Styles */
-.rfid-status {
-  display: flex;
-  align-items: center;
-  padding: 8px 16px;
-  border-radius: 20px;
-  font-weight: 600;
-  font-size: 14px;
-}
-
-.rfid-active {
-  background: linear-gradient(135deg, #4CAF50, #45a049);
-  color: white;
-  box-shadow: 0 2px 8px rgba(76, 175, 80, 0.3);
-  animation: pulse 2s infinite;
-}
-
-.rfid-inactive {
-  background: linear-gradient(135deg, #2196F3, #1976D2);
-  color: white;
-  box-shadow: 0 2px 8px rgba(33, 150, 243, 0.3);
-}
-
-@keyframes pulse {
-  0% { transform: scale(1); }
-  50% { transform: scale(1.05); }
-  100% { transform: scale(1); }
-}
 
 /* Face Recognition Test Section */
 .face-test-section {
