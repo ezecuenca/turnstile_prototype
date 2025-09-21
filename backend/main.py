@@ -5,6 +5,7 @@ import cv2
 import time
 import threading
 import logging
+import schedule
 from fastapi import FastAPI, WebSocket, Request, Depends
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
@@ -35,6 +36,61 @@ from database import SessionLocal, engine
 from Project import FaceRecognitionSystem
 from image_utils import ImageJSONConverter
 from rfid_scanner import RFIDScanner
+
+# --- Automated Cleanup Task for 30-Day Retention ---
+def automated_cleanup_task():
+    """Automated task to clean up logs older than 30 days"""
+    try:
+        db = SessionLocal()
+        thirty_days_ago = datetime.now() - timedelta(days=30)
+        
+        # Count logs to be deleted
+        old_attendance_logs = db.query(models.AttendanceLog).filter(
+            models.AttendanceLog.time_in < thirty_days_ago
+        ).count()
+        
+        old_failed_scans = db.query(models.FailedScan).filter(
+            models.FailedScan.timestamp < thirty_days_ago
+        ).count()
+        
+        if old_attendance_logs > 0 or old_failed_scans > 0:
+            # Delete old attendance logs
+            db.query(models.AttendanceLog).filter(
+                models.AttendanceLog.time_in < thirty_days_ago
+            ).delete()
+            
+            # Delete old failed scans
+            db.query(models.FailedScan).filter(
+                models.FailedScan.timestamp < thirty_days_ago
+            ).delete()
+            
+            db.commit()
+            logger.info(f"🔄 Automated cleanup: Deleted {old_attendance_logs} attendance logs and {old_failed_scans} failed scans older than 30 days")
+        else:
+            logger.info("🔄 Automated cleanup: No logs older than 30 days found")
+            
+    except Exception as e:
+        logger.error(f"❌ Error in automated cleanup task: {e}")
+        if 'db' in locals():
+            db.rollback()
+    finally:
+        if 'db' in locals():
+            db.close()
+
+def run_scheduler():
+    """Run the scheduler in a separate thread"""
+    # Schedule cleanup to run daily at 2:00 AM
+    schedule.every().day.at("02:00").do(automated_cleanup_task)
+    
+    logger.info("📅 Automated cleanup scheduled: Daily at 2:00 AM")
+    
+    while True:
+        schedule.run_pending()
+        time.sleep(60)  # Check every minute
+
+# Start the scheduler in a background thread
+scheduler_thread = threading.Thread(target=run_scheduler, daemon=True)
+scheduler_thread.start()
 
 # --- Helper function to log failed scans ---
 def log_failed_scan(db: Session, scanned_id: str, failure_type: str, failure_reason: str, image_path: str = None):
@@ -313,6 +369,97 @@ def export_logs_as_csv(db: Session = Depends(get_db)):
     stream.seek(0)
     headers = {"Content-Disposition": f"attachment; filename=attendance_and_failed_scans_{date.today().strftime('%Y-%m-%d')}.csv"}
     return StreamingResponse(stream, headers=headers, media_type="text/csv")
+
+@app.get("/audit-retention")
+async def get_audit_retention_info(db: Session = Depends(get_db)):
+    """Get audit log retention information (30-day policy)"""
+    try:
+        # Calculate 30 days ago
+        thirty_days_ago = datetime.now() - timedelta(days=30)
+        
+        # Count logs within retention period (last 30 days)
+        recent_attendance_logs = db.query(models.AttendanceLog).filter(
+            models.AttendanceLog.time_in >= thirty_days_ago
+        ).count()
+        
+        recent_failed_scans = db.query(models.FailedScan).filter(
+            models.FailedScan.timestamp >= thirty_days_ago
+        ).count()
+        
+        # Count logs beyond retention period (older than 30 days)
+        old_attendance_logs = db.query(models.AttendanceLog).filter(
+            models.AttendanceLog.time_in < thirty_days_ago
+        ).count()
+        
+        old_failed_scans = db.query(models.FailedScan).filter(
+            models.FailedScan.timestamp < thirty_days_ago
+        ).count()
+        
+        return {
+            "retention_period_days": 30,
+            "current_date": datetime.now().isoformat(),
+            "retention_cutoff_date": thirty_days_ago.isoformat(),
+            "logs_within_retention": {
+                "attendance_logs": recent_attendance_logs,
+                "failed_scans": recent_failed_scans,
+                "total": recent_attendance_logs + recent_failed_scans
+            },
+            "logs_beyond_retention": {
+                "attendance_logs": old_attendance_logs,
+                "failed_scans": old_failed_scans,
+                "total": old_attendance_logs + old_failed_scans
+            }
+        }
+        
+    except Exception as e:
+        logger.error(f"Error getting audit retention info: {e}")
+        return {"error": str(e)}
+
+@app.post("/cleanup-old-logs")
+async def cleanup_old_logs(db: Session = Depends(get_db)):
+    """Manually trigger cleanup of logs older than 30 days"""
+    try:
+        # Calculate 30 days ago
+        thirty_days_ago = datetime.now() - timedelta(days=30)
+        
+        # Count logs to be deleted
+        old_attendance_logs = db.query(models.AttendanceLog).filter(
+            models.AttendanceLog.time_in < thirty_days_ago
+        ).count()
+        
+        old_failed_scans = db.query(models.FailedScan).filter(
+            models.FailedScan.timestamp < thirty_days_ago
+        ).count()
+        
+        # Delete old attendance logs
+        db.query(models.AttendanceLog).filter(
+            models.AttendanceLog.time_in < thirty_days_ago
+        ).delete()
+        
+        # Delete old failed scans
+        db.query(models.FailedScan).filter(
+            models.FailedScan.timestamp < thirty_days_ago
+        ).delete()
+        
+        db.commit()
+        
+        logger.info(f"Cleaned up {old_attendance_logs} attendance logs and {old_failed_scans} failed scans older than 30 days")
+        
+        return {
+            "success": True,
+            "message": f"Successfully cleaned up {old_attendance_logs + old_failed_scans} old log entries",
+            "deleted": {
+                "attendance_logs": old_attendance_logs,
+                "failed_scans": old_failed_scans,
+                "total": old_attendance_logs + old_failed_scans
+            },
+            "retention_cutoff_date": thirty_days_ago.isoformat()
+        }
+        
+    except Exception as e:
+        logger.error(f"Error cleaning up old logs: {e}")
+        db.rollback()
+        return {"success": False, "error": str(e)}
 
 @app.post("/token", response_model=schemas.Token)
 async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
@@ -756,6 +903,7 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
             print("THREAD INFO: Starting face recognition scanning now!")
             # Reset anti-spoofing state for new session
             face_system.reset_detection_state()
+            print("🔄 Face recognition system reset for new session")
             scanning_started = True
             
         try:

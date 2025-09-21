@@ -95,9 +95,6 @@ class FaceRecognitionSystem:
             (frequency_score * 0.05)
         )
         
-        # More strict threshold for enhanced security
-        initial_live_check = liveness_score > 0.65
-        
         # CONSISTENCY CHECK - Track detection history to prevent adaptation
         self.detection_history.append({
             'liveness_score': liveness_score,
@@ -110,9 +107,18 @@ class FaceRecognitionSystem:
         if len(self.detection_history) > self.max_history:
             self.detection_history.pop(0)
         
-        # ANTI-ADAPTATION LOGIC
-        # If we've seen consistent screen-like characteristics, be more strict
-        if len(self.detection_history) >= 5:
+        # IMPROVED THRESHOLD LOGIC FOR BETTER INITIAL DETECTION
+        # For first few detections (after reset), use more lenient thresholds
+        if len(self.detection_history) < 3:
+            # More lenient for initial detections to avoid false negatives
+            is_live = liveness_score > 0.55  # Lower threshold for first few detections
+            reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [INITIAL]"
+        elif len(self.detection_history) < 5:
+            # Moderate threshold for early detections
+            is_live = liveness_score > 0.60
+            reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [EARLY]"
+        else:
+            # Full anti-adaptation logic for established sessions
             recent_screen_scores = [h['screen_score'] for h in self.detection_history[-5:]]
             recent_color_scores = [h['color_score'] for h in self.detection_history[-5:]]
             
@@ -125,11 +131,8 @@ class FaceRecognitionSystem:
                 is_live = liveness_score > 0.80  # Much stricter threshold
                 reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [SCREEN-STRICT]"
             else:
-                is_live = initial_live_check
+                is_live = liveness_score > 0.65  # Normal threshold
                 reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f}"
-        else:
-            is_live = initial_live_check
-            reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f}"
         
         return is_live, reason
     
@@ -296,7 +299,7 @@ class FaceRecognitionSystem:
         return frequency_score
 
     def _analyze_motion(self, gray_face):
-        """Enhanced motion analysis with stricter requirements"""
+        """Enhanced motion analysis with improved initial detection"""
         # Add current frame to buffer
         self.frame_buffer.append(gray_face)
         
@@ -304,9 +307,13 @@ class FaceRecognitionSystem:
         if len(self.frame_buffer) > self.buffer_size:
             self.frame_buffer.pop(0)
         
-        # Need at least 3 frames for better motion analysis
-        if len(self.frame_buffer) < 3:
-            return 0.0
+        # IMPROVED: More lenient for initial frames to avoid false negatives
+        if len(self.frame_buffer) < 2:
+            # For very first frame, give a moderate score to avoid blocking
+            return 0.7  # Give benefit of doubt for first detection
+        elif len(self.frame_buffer) < 3:
+            # For second frame, still be lenient
+            return 0.6
         
         # Calculate motion between recent frames
         motion_total = 0

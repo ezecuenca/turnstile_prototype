@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import StatCard from './StatCard';
 import RecognitionResult from './RecognitionResult';
 import RFIDScanner from './RFIDScanner';
+import AuditRetentionModal from './AuditRetentionModal';
 import './AnalyticsDashboard.css';
 
 function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
@@ -21,6 +22,9 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const [rfidDetected, setRfidDetected] = useState(null);
   const [rfidUser, setRfidUser] = useState(null);
   const [isRFIDMode, setIsRFIDMode] = useState(false);
+  
+  // Audit Retention Modal State
+  const [showAuditRetentionModal, setShowAuditRetentionModal] = useState(false);
   
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -879,6 +883,14 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     }
   };
 
+  const handleAuditRetention = () => {
+    setShowAuditRetentionModal(true);
+  };
+
+  const handleCloseAuditRetentionModal = () => {
+    setShowAuditRetentionModal(false);
+  };
+
   return (
     <div className="main-content">
        <div className="analytics-header">
@@ -890,6 +902,10 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
               onError={handleRFIDError}
               onStartScanning={handleStartRFIDScanning}
             />
+            
+            <button className="icon-btn" onClick={handleAuditRetention} title="View 30-Day Audit Retention">
+              <i className="fas fa-clock"></i>
+            </button>
             
             <button className="icon-btn" onClick={onExport} title="Export Audit Log">
               <i className="fas fa-file-export"></i>
@@ -936,6 +952,12 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           )}
         </div>
       </div>
+      
+      {/* Audit Retention Modal */}
+      <AuditRetentionModal 
+        isOpen={showAuditRetentionModal}
+        onClose={handleCloseAuditRetentionModal}
+      />
     </div>
   );
 }
