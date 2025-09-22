@@ -128,13 +128,37 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
       setError(null);
       setIsLoading(true);
       
-      const stream = await navigator.mediaDevices.getUserMedia({ 
-        video: { 
-          width: 640, 
-          height: 480,
-          facingMode: 'user'
-        } 
-      });
+      // Get available devices first
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const videoDevices = devices.filter(device => device.kind === 'videoinput');
+      
+      console.log('Available cameras:', videoDevices.map(d => ({ label: d.label, deviceId: d.deviceId })));
+      
+      // Use the external camera (first device) for frontend
+      let stream;
+      if (videoDevices.length > 0) {
+        console.log('Using external camera (first device) for frontend');
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ 
+            video: { 
+              width: 640, 
+              height: 480,
+              deviceId: { exact: videoDevices[0].deviceId } // Force use of first camera (external)
+            } 
+          });
+        } catch (error) {
+          console.log('Failed to use first camera, falling back to default:', error);
+          stream = await navigator.mediaDevices.getUserMedia({ 
+            video: { 
+              width: 640, 
+              height: 480
+            } 
+          });
+        }
+      } else {
+        console.log('No cameras available');
+        throw new Error('No cameras found');
+      }
       
       console.log('Camera access granted for RFID preview');
       
