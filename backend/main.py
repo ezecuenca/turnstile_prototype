@@ -37,37 +37,62 @@ from Project import FaceRecognitionSystem
 from image_utils import ImageJSONConverter
 from rfid_scanner import RFIDScanner
 
-# --- Automated Cleanup Task for 30-Day Retention ---
+# --- Retention Configuration ---
+RETENTION_CONFIG_FILE = "retention_config.txt"
+
+def get_retention_days():
+    """Get retention period from config file, default to 30 days"""
+    try:
+        if os.path.exists(RETENTION_CONFIG_FILE):
+            with open(RETENTION_CONFIG_FILE, 'r') as f:
+                days = int(f.read().strip())
+                return max(1, days)  # Minimum 1 day
+    except:
+        pass
+    return 30  # Default to 30 days
+
+def set_retention_days(days):
+    """Set retention period in config file"""
+    try:
+        days = max(1, int(days))  # Minimum 1 day
+        with open(RETENTION_CONFIG_FILE, 'w') as f:
+            f.write(str(days))
+        return days
+    except:
+        return None
+
+# --- Automated Cleanup Task for Configurable Retention ---
 def automated_cleanup_task():
-    """Automated task to clean up logs older than 30 days"""
+    """Automated task to clean up logs older than configured retention period"""
     try:
         db = SessionLocal()
-        thirty_days_ago = datetime.now() - timedelta(days=30)
+        retention_days = get_retention_days()
+        cutoff_date = datetime.now() + timedelta(days=retention_days)
         
         # Count logs to be deleted
         old_attendance_logs = db.query(models.AttendanceLog).filter(
-            models.AttendanceLog.time_in < thirty_days_ago
+            models.AttendanceLog.time_in < cutoff_date
         ).count()
         
         old_failed_scans = db.query(models.FailedScan).filter(
-            models.FailedScan.timestamp < thirty_days_ago
+            models.FailedScan.timestamp < cutoff_date
         ).count()
         
         if old_attendance_logs > 0 or old_failed_scans > 0:
             # Delete old attendance logs
             db.query(models.AttendanceLog).filter(
-                models.AttendanceLog.time_in < thirty_days_ago
+                models.AttendanceLog.time_in < cutoff_date
             ).delete()
             
             # Delete old failed scans
             db.query(models.FailedScan).filter(
-                models.FailedScan.timestamp < thirty_days_ago
+                models.FailedScan.timestamp < cutoff_date
             ).delete()
             
             db.commit()
-            logger.info(f"🔄 Automated cleanup: Deleted {old_attendance_logs} attendance logs and {old_failed_scans} failed scans older than 30 days")
+            logger.info(f"🔄 Automated cleanup: Deleted {old_attendance_logs} attendance logs and {old_failed_scans} failed scans older than {retention_days} days")
         else:
-            logger.info("🔄 Automated cleanup: No logs older than 30 days found")
+            logger.info(f"🔄 Automated cleanup: No logs older than {retention_days} days found")
             
     except Exception as e:
         logger.error(f"❌ Error in automated cleanup task: {e}")
@@ -372,33 +397,34 @@ def export_logs_as_csv(db: Session = Depends(get_db)):
 
 @app.get("/audit-retention")
 async def get_audit_retention_info(db: Session = Depends(get_db)):
-    """Get audit log retention information (30-day policy)"""
+    """Get audit log retention information (configurable policy)"""
     try:
-        # Calculate 30 days ago
-        thirty_days_ago = datetime.now() - timedelta(days=30)
+        # Get current retention period
+        retention_days = get_retention_days()
+        cutoff_date = datetime.now() + timedelta(days=retention_days)
         
-        # Count logs within retention period (last 30 days)
+        # Count logs within retention period
         recent_attendance_logs = db.query(models.AttendanceLog).filter(
-            models.AttendanceLog.time_in >= thirty_days_ago
+            models.AttendanceLog.time_in >= cutoff_date
         ).count()
         
         recent_failed_scans = db.query(models.FailedScan).filter(
-            models.FailedScan.timestamp >= thirty_days_ago
+            models.FailedScan.timestamp >= cutoff_date
         ).count()
         
-        # Count logs beyond retention period (older than 30 days)
+        # Count logs beyond retention period
         old_attendance_logs = db.query(models.AttendanceLog).filter(
-            models.AttendanceLog.time_in < thirty_days_ago
+            models.AttendanceLog.time_in < cutoff_date
         ).count()
         
         old_failed_scans = db.query(models.FailedScan).filter(
-            models.FailedScan.timestamp < thirty_days_ago
+            models.FailedScan.timestamp < cutoff_date
         ).count()
         
         return {
-            "retention_period_days": 30,
+            "retention_period_days": retention_days,
             "current_date": datetime.now().isoformat(),
-            "retention_cutoff_date": thirty_days_ago.isoformat(),
+            "retention_cutoff_date": cutoff_date.isoformat(),
             "logs_within_retention": {
                 "attendance_logs": recent_attendance_logs,
                 "failed_scans": recent_failed_scans,
@@ -417,33 +443,34 @@ async def get_audit_retention_info(db: Session = Depends(get_db)):
 
 @app.post("/cleanup-old-logs")
 async def cleanup_old_logs(db: Session = Depends(get_db)):
-    """Manually trigger cleanup of logs older than 30 days"""
+    """Manually trigger cleanup of logs older than configured retention period"""
     try:
-        # Calculate 30 days ago
-        thirty_days_ago = datetime.now() - timedelta(days=30)
+        # Get current retention period
+        retention_days = get_retention_days()
+        cutoff_date = datetime.now() + timedelta(days=retention_days)
         
         # Count logs to be deleted
         old_attendance_logs = db.query(models.AttendanceLog).filter(
-            models.AttendanceLog.time_in < thirty_days_ago
+            models.AttendanceLog.time_in < cutoff_date
         ).count()
         
         old_failed_scans = db.query(models.FailedScan).filter(
-            models.FailedScan.timestamp < thirty_days_ago
+            models.FailedScan.timestamp < cutoff_date
         ).count()
         
         # Delete old attendance logs
         db.query(models.AttendanceLog).filter(
-            models.AttendanceLog.time_in < thirty_days_ago
+            models.AttendanceLog.time_in < cutoff_date
         ).delete()
         
         # Delete old failed scans
         db.query(models.FailedScan).filter(
-            models.FailedScan.timestamp < thirty_days_ago
+            models.FailedScan.timestamp < cutoff_date
         ).delete()
         
         db.commit()
         
-        logger.info(f"Cleaned up {old_attendance_logs} attendance logs and {old_failed_scans} failed scans older than 30 days")
+        logger.info(f"Cleaned up {old_attendance_logs} attendance logs and {old_failed_scans} failed scans older than {retention_days} days")
         
         return {
             "success": True,
@@ -453,13 +480,48 @@ async def cleanup_old_logs(db: Session = Depends(get_db)):
                 "failed_scans": old_failed_scans,
                 "total": old_attendance_logs + old_failed_scans
             },
-            "retention_cutoff_date": thirty_days_ago.isoformat()
+            "retention_period_days": retention_days,
+            "retention_cutoff_date": cutoff_date.isoformat()
         }
         
     except Exception as e:
         logger.error(f"Error cleaning up old logs: {e}")
         db.rollback()
         return {"success": False, "error": str(e)}
+
+@app.get("/retention-config")
+async def get_retention_config():
+    """Get current retention period configuration"""
+    try:
+        retention_days = get_retention_days()
+        return {
+            "retention_period_days": retention_days,
+            "success": True
+        }
+    except Exception as e:
+        return {"error": str(e), "success": False}
+
+@app.post("/retention-config")
+async def set_retention_config(days: int = Form(...)):
+    """Set retention period configuration"""
+    try:
+        if days < 1:
+            return {"error": "Retention period must be at least 1 day", "success": False}
+        
+        if days > 365:
+            return {"error": "Retention period cannot exceed 365 days", "success": False}
+        
+        retention_days = set_retention_days(days)
+        if retention_days:
+            return {
+                "message": f"Retention period updated to {retention_days} days",
+                "retention_period_days": retention_days,
+                "success": True
+            }
+        else:
+            return {"error": "Failed to update retention period", "success": False}
+    except Exception as e:
+        return {"error": str(e), "success": False}
 
 @app.post("/token", response_model=schemas.Token)
 async def login_for_access_token(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
