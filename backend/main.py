@@ -18,6 +18,12 @@ from datetime import date, datetime, timedelta
 import io
 import csv
 import os
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import letter, A4
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.units import inch
+from reportlab.lib.enums import TA_CENTER, TA_LEFT
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -307,7 +313,8 @@ async def get_attendance_stats(date: str = None, db: Session = Depends(get_db)):
             "total_entries": total_entries,
             "students_entered": students_entered,
             "staff_entered": staff_entered,
-            "failed_scans": failed_scans
+            "failed_scans": failed_scans,
+            "date": date.isoformat()  # Include the date being queried
         }
         
         print(f"📊 Stats for {date}: {stats}")
@@ -319,7 +326,53 @@ async def get_attendance_stats(date: str = None, db: Session = Depends(get_db)):
             "total_entries": 0,
             "students_entered": 0,
             "staff_entered": 0,
-            "failed_scans": 0
+            "failed_scans": 0,
+            "date": date.isoformat() if date else "unknown"
+        }
+
+@app.get("/get_all_time_stats")
+async def get_all_time_stats(db: Session = Depends(get_db)):
+    """Get all-time attendance statistics"""
+    try:
+        # Get all attendance logs
+        logs = db.query(models.AttendanceLog).all()
+        
+        # Count total entries
+        total_entries = len(logs)
+        
+        # Count students and staff entries
+        students_entered = 0
+        staff_entered = 0
+        
+        for log in logs:
+            if log.user:
+                if log.user.role.value == 'student':
+                    students_entered += 1
+                elif log.user.role.value == 'staff':
+                    staff_entered += 1
+        
+        # Get total failed scans count
+        failed_scans = db.query(models.FailedScan).count()
+        
+        stats = {
+            "total_entries": total_entries,
+            "students_entered": students_entered,
+            "staff_entered": staff_entered,
+            "failed_scans": failed_scans,
+            "date": "all-time"
+        }
+        
+        print(f"📊 All-time stats: {stats}")
+        return stats
+        
+    except Exception as e:
+        print(f"❌ Error fetching all-time stats: {e}")
+        return {
+            "total_entries": 0,
+            "students_entered": 0,
+            "staff_entered": 0,
+            "failed_scans": 0,
+            "date": "all-time"
         }
 
 @app.get("/get_failed_scans")
@@ -355,45 +408,284 @@ async def get_failed_scans(date: str = None, limit: int = 50, db: Session = Depe
         return {"failed_scans": [], "count": 0}
 
 @app.get("/export/csv")
-def export_logs_as_csv(db: Session = Depends(get_db)):
-    stream = io.StringIO()
-    writer = csv.writer(stream)
+def export_logs_as_pdf(db: Session = Depends(get_db)):
+    """Export combined attendance logs and failed scans as PDF"""
+    buffer = io.BytesIO()
     
-    # Write attendance logs section
-    writer.writerow(["=== ATTENDANCE LOGS ==="])
-    writer.writerow(["Log ID", "Full Name", "Role", "Department", "Date", "Time In", "Time Out"])
+    # Create PDF document
+    doc = SimpleDocTemplate(buffer, pagesize=A4, topMargin=1*inch, bottomMargin=1*inch)
+    
+    # Get styles
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'CustomTitle',
+        parent=styles['Heading1'],
+        fontSize=20,
+        spaceAfter=30,
+        alignment=TA_CENTER,
+        textColor=colors.HexColor('#1e293b')
+    )
+    
+    section_style = ParagraphStyle(
+        'SectionTitle',
+        parent=styles['Heading2'],
+        fontSize=14,
+        spaceAfter=15,
+        spaceBefore=20,
+        textColor=colors.HexColor('#3b82f6')
+    )
+    
+    # Title
+    title = Paragraph("COMPLETE AUDIT LOG REPORT", title_style)
+    
+    # Report info
+    report_info = Paragraph(f"<b>Generated on:</b> {datetime.now().strftime('%B %d, %Y at %I:%M:%S %p')}", 
+                           styles['Normal'])
+    
+    elements = [title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch)]
+    
+    # ATTENDANCE LOGS SECTION
+    attendance_title = Paragraph("ATTENDANCE LOGS", section_style)
+    elements.append(attendance_title)
+    
     logs = db.query(models.AttendanceLog).order_by(models.AttendanceLog.time_in.desc()).all()
-    for log in logs:
-        if log.user: 
-            writer.writerow([
-                log.id, 
-                log.user.full_name, 
-                log.user.role.value, 
-                log.user.department, 
-                log.log_date.strftime("%Y-%m-%d"),
-                log.time_in.strftime("%I:%M:%S %p"), 
-                log.time_out.strftime("%I:%M:%S %p") if log.time_out else "N/A"
-            ])
     
-    # Add empty row for separation
-    writer.writerow([])
+    if not logs:
+        no_attendance = Paragraph("<b>No attendance records found.</b>", styles['Normal'])
+        elements.append(no_attendance)
+    else:
+        # Create attendance table data
+        attendance_data = [['Log ID', 'Full Name', 'ID Number', 'Role', 'Department', 'Date', 'Time In', 'Time Out']]
+        
+        for log in logs:
+            if log.user:
+                attendance_data.append([
+                    str(log.id),
+                    log.user.full_name,
+                    log.user.id_no,
+                    log.user.role.value.title(),
+                    log.user.department,
+                    log.log_date.strftime("%Y-%m-%d"),
+                    log.time_in.strftime("%I:%M:%S %p"),
+                    log.time_out.strftime("%I:%M:%S %p") if log.time_out else "N/A"
+                ])
+        
+        # Create attendance table
+        attendance_table = Table(attendance_data, repeatRows=1)
+        attendance_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#3b82f6')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 9),
+            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+            ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
+            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('FONTSIZE', (0, 1), (-1, -1), 7),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
+        ]))
+        
+        attendance_summary = Paragraph(f"<b>Total Attendance Records:</b> {len(logs)}", styles['Normal'])
+        elements.extend([attendance_summary, Spacer(1, 0.1*inch), attendance_table])
     
-    # Write failed scans section
-    writer.writerow(["=== FAILED SCANS ==="])
-    writer.writerow(["Scan ID", "Scanned ID", "Failure Type", "Failure Reason", "Timestamp"])
+    # FAILED SCANS SECTION
+    failed_title = Paragraph("FAILED SCANS", section_style)
+    elements.append(failed_title)
+    
     failed_scans = db.query(models.FailedScan).order_by(models.FailedScan.timestamp.desc()).all()
-    for scan in failed_scans:
-        writer.writerow([
-            scan.id,
-            scan.scanned_id,
-            scan.failure_type.value.replace('_', ' ').title(),
-            scan.failure_reason,
-            scan.timestamp.strftime("%Y-%m-%d %I:%M:%S %p")
-        ])
     
-    stream.seek(0)
-    headers = {"Content-Disposition": f"attachment; filename=attendance_and_failed_scans_{date.today().strftime('%Y-%m-%d')}.csv"}
-    return StreamingResponse(stream, headers=headers, media_type="text/csv")
+    if not failed_scans:
+        no_failed = Paragraph("<b>No failed scan records found.</b>", styles['Normal'])
+        elements.append(no_failed)
+    else:
+        # Create failed scans table data
+        failed_data = [['Scan ID', 'Scanned ID', 'Failure Type', 'Failure Reason', 'Timestamp']]
+        
+        for scan in failed_scans:
+            failed_data.append([
+                str(scan.id),
+                scan.scanned_id or "N/A",
+                scan.failure_type.value.replace('_', ' ').title(),
+                scan.failure_reason or "N/A",
+                scan.timestamp.strftime("%Y-%m-%d %I:%M:%S %p")
+            ])
+        
+        # Create failed scans table
+        failed_table = Table(failed_data, repeatRows=1)
+        failed_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#dc2626')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 9),
+            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+            ('BACKGROUND', (0, 1), (-1, -1), colors.HexColor('#fef2f2')),
+            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('FONTSIZE', (0, 1), (-1, -1), 7),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#fef2f2')]),
+        ]))
+        
+        failed_summary = Paragraph(f"<b>Total Failed Scans:</b> {len(failed_scans)}", styles['Normal'])
+        elements.extend([failed_summary, Spacer(1, 0.1*inch), failed_table])
+    
+    # Build PDF
+    doc.build(elements)
+    buffer.seek(0)
+    
+    headers = {"Content-Disposition": f"attachment; filename=complete_audit_log_{date.today().strftime('%Y-%m-%d')}.pdf"}
+    return StreamingResponse(io.BytesIO(buffer.read()), headers=headers, media_type="application/pdf")
+
+@app.get("/export/attendance")
+def export_attendance_logs_pdf(db: Session = Depends(get_db)):
+    """Export only attendance logs as PDF"""
+    buffer = io.BytesIO()
+    
+    # Create PDF document
+    doc = SimpleDocTemplate(buffer, pagesize=A4, topMargin=1*inch, bottomMargin=1*inch)
+    
+    # Get styles
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'CustomTitle',
+        parent=styles['Heading1'],
+        fontSize=18,
+        spaceAfter=30,
+        alignment=TA_CENTER,
+        textColor=colors.HexColor('#1e293b')
+    )
+    
+    # Title
+    title = Paragraph("ATTENDANCE LOGS REPORT", title_style)
+    
+    # Report info
+    report_info = Paragraph(f"<b>Generated on:</b> {datetime.now().strftime('%B %d, %Y at %I:%M:%S %p')}", 
+                           styles['Normal'])
+    
+    # Get attendance logs
+    logs = db.query(models.AttendanceLog).order_by(models.AttendanceLog.time_in.desc()).all()
+    
+    if not logs:
+        no_data = Paragraph("<b>No attendance records found.</b>", styles['Normal'])
+        elements = [title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), no_data]
+    else:
+        # Create table data
+        table_data = [['Log ID', 'Full Name', 'ID Number', 'Role', 'Department', 'Date', 'Time In', 'Time Out']]
+        
+        for log in logs:
+            if log.user:
+                table_data.append([
+                    str(log.id),
+                    log.user.full_name,
+                    log.user.id_no,
+                    log.user.role.value.title(),
+                    log.user.department,
+                    log.log_date.strftime("%Y-%m-%d"),
+                    log.time_in.strftime("%I:%M:%S %p"),
+                    log.time_out.strftime("%I:%M:%S %p") if log.time_out else "N/A"
+                ])
+        
+        # Create table
+        table = Table(table_data, repeatRows=1)
+        table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#3b82f6')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 10),
+            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+            ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
+            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('FONTSIZE', (0, 1), (-1, -1), 8),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
+        ]))
+        
+        # Summary
+        summary = Paragraph(f"<b>Total Records:</b> {len(logs)}", styles['Normal'])
+        
+        elements = [title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), summary, Spacer(1, 0.2*inch), table]
+    
+    # Build PDF
+    doc.build(elements)
+    buffer.seek(0)
+    
+    headers = {"Content-Disposition": f"attachment; filename=attendance_logs_{date.today().strftime('%Y-%m-%d')}.pdf"}
+    return StreamingResponse(io.BytesIO(buffer.read()), headers=headers, media_type="application/pdf")
+
+@app.get("/export/failed-scans")
+def export_failed_scans_pdf(db: Session = Depends(get_db)):
+    """Export only failed scans as PDF"""
+    buffer = io.BytesIO()
+    
+    # Create PDF document
+    doc = SimpleDocTemplate(buffer, pagesize=A4, topMargin=1*inch, bottomMargin=1*inch)
+    
+    # Get styles
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        'CustomTitle',
+        parent=styles['Heading1'],
+        fontSize=18,
+        spaceAfter=30,
+        alignment=TA_CENTER,
+        textColor=colors.HexColor('#dc2626')
+    )
+    
+    # Title
+    title = Paragraph("FAILED SCANS REPORT", title_style)
+    
+    # Report info
+    report_info = Paragraph(f"<b>Generated on:</b> {datetime.now().strftime('%B %d, %Y at %I:%M:%S %p')}", 
+                           styles['Normal'])
+    
+    # Get failed scans
+    failed_scans = db.query(models.FailedScan).order_by(models.FailedScan.timestamp.desc()).all()
+    
+    if not failed_scans:
+        no_data = Paragraph("<b>No failed scan records found.</b>", styles['Normal'])
+        elements = [title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), no_data]
+    else:
+        # Create table data
+        table_data = [['Scan ID', 'Scanned ID', 'Failure Type', 'Failure Reason', 'Timestamp']]
+        
+        for scan in failed_scans:
+            table_data.append([
+                str(scan.id),
+                scan.scanned_id or "N/A",
+                scan.failure_type.value.replace('_', ' ').title(),
+                scan.failure_reason or "N/A",
+                scan.timestamp.strftime("%Y-%m-%d %I:%M:%S %p")
+            ])
+        
+        # Create table
+        table = Table(table_data, repeatRows=1)
+        table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#dc2626')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
+            ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, 0), 10),
+            ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
+            ('BACKGROUND', (0, 1), (-1, -1), colors.HexColor('#fef2f2')),
+            ('GRID', (0, 0), (-1, -1), 1, colors.black),
+            ('FONTSIZE', (0, 1), (-1, -1), 8),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#fef2f2')]),
+        ]))
+        
+        # Summary
+        summary = Paragraph(f"<b>Total Failed Scans:</b> {len(failed_scans)}", styles['Normal'])
+        
+        elements = [title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), summary, Spacer(1, 0.2*inch), table]
+    
+    # Build PDF
+    doc.build(elements)
+    buffer.seek(0)
+    
+    headers = {"Content-Disposition": f"attachment; filename=failed_scans_{date.today().strftime('%Y-%m-%d')}.pdf"}
+    return StreamingResponse(io.BytesIO(buffer.read()), headers=headers, media_type="application/pdf")
 
 @app.get("/audit-retention")
 async def get_audit_retention_info(db: Session = Depends(get_db)):

@@ -181,7 +181,7 @@ function RFIDScanner({ onRFIDDetected, onError, onStartScanning }) {
             onClick={startRFIDScanning}
             disabled={isScanning}
           >
-            🚀 Start RFID Scanner
+             Start RFID Scanner
           </button>
         ) : (
           <button 

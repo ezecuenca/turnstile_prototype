@@ -5,6 +5,8 @@ import StatCard from './StatCard';
 import RecognitionResult from './RecognitionResult';
 import RFIDScanner from './RFIDScanner';
 import AuditRetentionModal from './AuditRetentionModal';
+import ExportModal from './ExportModal';
+import PDFPreviewModal from './PDFPreviewModal';
 import './AnalyticsDashboard.css';
 
 function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
@@ -25,6 +27,14 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   
   // Audit Retention Modal State
   const [showAuditRetentionModal, setShowAuditRetentionModal] = useState(false);
+  
+  // Export Modal State
+  const [showExportModal, setShowExportModal] = useState(false);
+  
+  // PDF Preview Modal State
+  const [showPDFPreview, setShowPDFPreview] = useState(false);
+  const [pdfBlob, setPdfBlob] = useState(null);
+  const [pdfFilename, setPdfFilename] = useState('');
   
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -68,14 +78,41 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const fetchCurrentStats = async () => {
     setIsRefreshing(true);
     try {
-      // Calculate stats from today's attendance logs
+      // First try today's stats
       const today = new Date().toISOString().split('T')[0];
-      const response = await fetch(`http://localhost:8000/get_attendance_stats?date=${today}`);
+      let response = await fetch(`http://localhost:8000/get_attendance_stats?date=${today}`);
+      
       if (response.ok) {
-        const statsData = await response.json();
-        setLocalStats(statsData);
+        const todayStats = await response.json();
+        
+        // If today has no data, try to get the most recent date with data
+        if (todayStats.total_entries === 0) {
+          console.log('No data for today, checking for recent data...');
+          // Try the last few days to find data
+          for (let daysBack = 1; daysBack <= 7; daysBack++) {
+            const checkDate = new Date();
+            checkDate.setDate(checkDate.getDate() - daysBack);
+            const dateStr = checkDate.toISOString().split('T')[0];
+            
+            response = await fetch(`http://localhost:8000/get_attendance_stats?date=${dateStr}`);
+            if (response.ok) {
+              const recentStats = await response.json();
+              if (recentStats.total_entries > 0) {
+                console.log(`Found data for ${dateStr}:`, recentStats);
+                setLocalStats(recentStats);
+                if (onStatsUpdate) {
+                  onStatsUpdate(recentStats);
+                }
+                return;
+              }
+            }
+          }
+        }
+        
+        // Use today's stats (even if zero)
+        setLocalStats(todayStats);
         if (onStatsUpdate) {
-          onStatsUpdate(statsData);
+          onStatsUpdate(todayStats);
         }
       }
     } catch (err) {
@@ -94,7 +131,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     
     // Auto-start face recognition for the detected user
     if (rfidData.user) {
-      console.log('🚀 Starting face recognition for:', rfidData.user.full_name);
+      console.log('Starting face recognition for:', rfidData.user.full_name);
       setSelectedUserId(rfidData.user.id_no);
       
       // If camera is already open (preview mode), just start recognition
@@ -885,26 +922,63 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     }
   };
 
-  const onExport = async () => {
-    console.log("Export button clicked!");
+  const onExport = async (exportType = 'both') => {
+    console.log(`Export button clicked! Type: ${exportType}`);
     try {
-      const response = await fetch('http://localhost:8000/export/csv');
+      let endpoint = 'http://localhost:8000/export/csv';
+      let filename = `complete_audit_log_${new Date().toISOString().slice(0, 10)}.pdf`;
+      
+      if (exportType === 'attendance') {
+        endpoint = 'http://localhost:8000/export/attendance';
+        filename = `attendance_logs_${new Date().toISOString().slice(0, 10)}.pdf`;
+      } else if (exportType === 'failed-scans') {
+        endpoint = 'http://localhost:8000/export/failed-scans';
+        filename = `failed_scans_${new Date().toISOString().slice(0, 10)}.pdf`;
+      }
+      
+      const response = await fetch(endpoint);
       if (!response.ok) throw new Error(`Server responded with status: ${response.status}`);
-      const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.style.display = 'none';
-      a.href = url;
-      const filename = `attendance_log_${new Date().toISOString().slice(0, 10)}.csv`;
-      a.setAttribute('download', filename);
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
+      
+      // Check if response is PDF
+      const contentType = response.headers.get('content-type');
+      if (contentType && contentType.includes('application/pdf')) {
+        // For PDF files, show in popup modal
+        const blob = await response.blob();
+        setPdfBlob(blob);
+        setPdfFilename(filename);
+        setShowPDFPreview(true);
+      } else {
+        // Fallback for non-PDF files
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.style.display = 'none';
+        a.href = url;
+        a.setAttribute('download', filename);
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+      }
     } catch (error) {
       console.error("Failed to download the file:", error);
       alert("Error: Could not download the audit log.");
+      throw error; // Re-throw for modal to handle
     }
+  };
+
+  const handleExportClick = () => {
+    setShowExportModal(true);
+  };
+
+  const handleCloseExportModal = () => {
+    setShowExportModal(false);
+  };
+
+  const handleClosePDFPreview = () => {
+    setShowPDFPreview(false);
+    setPdfBlob(null);
+    setPdfFilename('');
   };
 
   const handleAuditRetention = () => {
@@ -931,7 +1005,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
               <i className="fas fa-clock"></i>
             </button>
             
-            <button className="icon-btn" onClick={onExport} title="Export Audit Log">
+            <button className="icon-btn" onClick={handleExportClick} title="Export Audit Log">
               <i className="fas fa-file-export"></i>
             </button>
           </div>
@@ -981,6 +1055,21 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
       <AuditRetentionModal 
         isOpen={showAuditRetentionModal}
         onClose={handleCloseAuditRetentionModal}
+      />
+      
+      {/* Export Modal */}
+      <ExportModal 
+        isOpen={showExportModal}
+        onClose={handleCloseExportModal}
+        onExport={onExport}
+      />
+      
+      {/* PDF Preview Modal */}
+      <PDFPreviewModal 
+        isOpen={showPDFPreview}
+        onClose={handleClosePDFPreview}
+        pdfBlob={pdfBlob}
+        filename={pdfFilename}
       />
     </div>
   );
