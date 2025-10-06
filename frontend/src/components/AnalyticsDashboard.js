@@ -158,21 +158,56 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           faceTimeoutRef.current = null;
         }
         
-        // NOW show the result - SUCCESS!
-        // Format it properly for RecognitionResult component
-        setTestResult({
-          status: 'SUCCESS',
-          user: faceResult.user,
-          attendance: faceResult.attendance,
-          id_verified: true,
-          rfid_confirmed: true,
-          isRFIDMode: true
-        });
-        
-        updateCameraStatus('✅ SUCCESS - Match confirmed!');
-        
-        // Refresh stats after successful verification
-        fetchCurrentStats();
+        // NOW make the API call with BOTH image and ID to log attendance
+        try {
+          updateCameraStatus('⏳ Logging attendance...');
+          
+          // Capture current frame and make verification request with ID
+          if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
+            const video = cameraWindowRef.current.document.getElementById('cameraVideo');
+            if (video) {
+              const canvas = document.createElement('canvas');
+              canvas.width = video.videoWidth;
+              canvas.height = video.videoHeight;
+              const ctx = canvas.getContext('2d');
+              ctx.drawImage(video, 0, 0);
+              
+              canvas.toBlob(async (blob) => {
+                const formData = new FormData();
+                formData.append('image', blob, 'id_verification.jpg');
+                formData.append('id_no', rfidData.user.id_no);
+                
+                const response = await fetch('http://localhost:8000/verify_face_first', {
+                  method: 'POST',
+                  body: formData,
+                });
+                
+                const verificationResult = await response.json();
+                console.log('✅ Attendance verification result:', verificationResult);
+                
+                // NOW show the result with attendance data
+                setTestResult({
+                  status: 'SUCCESS',
+                  user: verificationResult.user,
+                  attendance: verificationResult.attendance,
+                  id_verified: true,
+                  rfid_confirmed: true,
+                  isRFIDMode: true
+                });
+                
+                updateCameraStatus('✅ SUCCESS - Match confirmed!');
+                
+                // Refresh stats after successful verification (with small delay to ensure DB commit)
+                setTimeout(() => {
+                  fetchCurrentStats();
+                }, 100);
+              }, 'image/jpeg');
+            }
+          }
+        } catch (error) {
+          console.error('❌ Error during ID verification:', error);
+          updateCameraStatus('❌ Error logging attendance', false);
+        }
         
         // Show result for 1.5 seconds, then start new cycle
         setTimeout(() => {
@@ -214,7 +249,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
             body: JSON.stringify({
               scanned_id: rfidData.user.id_no,
               failure_type: 'Face Mismatch',
-              failure_reason: `Face recognized as ${faceResult.user.full_name} (${faceResult.user.id_no}) but ID scanned as ${rfidData.user.full_name} (${rfidData.user.id_no})`
+              failure_reason: `Face Mismatch - ID Used: ${rfidData.user.id_no}`
             })
           });
           console.log('✅ Failed scan logged to backend');
@@ -235,8 +270,10 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         updateCameraStatus('❌ MISMATCH - Face and ID do not match!');
         // Removed error message - result card will show the failure
         
-        // Refresh stats after failed verification
-        fetchCurrentStats();
+        // Refresh stats after failed verification (with small delay to ensure DB commit)
+        setTimeout(() => {
+          fetchCurrentStats();
+        }, 100);
         
         // Show result for 1.5 seconds, then start new cycle
         setTimeout(() => {
@@ -673,7 +710,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         role: result.recognized_user?.role || rfidUser.role,
         image_path: result.recognized_user?.image_path || rfidUser.image_path,
         log_time: currentTime,
-        failure_reason: `Face/ID Mismatch - Face: ${result.recognized_user?.full_name}, ID: ${result.scanned_id}`,
+        failure_reason: `Face Mismatch - ID Used: ${result.scanned_id || rfidUser.id_no}`,
         isRFIDMode: true,
         rfid_uid: rfidDetected
       };
@@ -687,7 +724,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         role: result.scanned_user?.role || rfidUser.role,
         image_path: result.scanned_user?.image_path || rfidUser.image_path,
         log_time: currentTime,
-        failure_reason: `Face mismatch - ID used (${result.scanned_user?.id_no})`,
+        failure_reason: `Face Mismatch - ID Used: ${result.scanned_user?.id_no || rfidUser.id_no}`,
         isRFIDMode: true,
         rfid_uid: rfidDetected
       };
@@ -701,7 +738,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         role: rfidUser.role,
         image_path: rfidUser.image_path,
         log_time: currentTime,
-        failure_reason: 'Face not recognized in database',
+        failure_reason: 'Face Not Recognized',
         isRFIDMode: true,
         rfid_uid: rfidDetected
       };
@@ -714,7 +751,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         role: rfidUser.role,
         image_path: rfidUser.image_path,
         log_time: currentTime,
-        failure_reason: 'Spoofing detected - Photo/fake face',
+        failure_reason: 'Spoofing Detected',
         isRFIDMode: true,
         rfid_uid: rfidDetected
       };
@@ -728,7 +765,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         role: rfidUser.role,
         image_path: rfidUser.image_path,
         log_time: currentTime,
-        failure_reason: result.message || 'Verification failed',
+        failure_reason: 'Verification Failed',
         isRFIDMode: true,
         rfid_uid: rfidDetected
       };
@@ -993,78 +1030,19 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     }, 1000);
   };
   
-  // NEW: Check continuously if face has moved away (no face for 3 seconds = auto-reset)
+  // NEW: Check continuously if face has moved away (no face for 2 seconds = auto-reset)
+  // SIMPLIFIED: Just assume face is still there unless proven otherwise
   const startNoFaceDetectionCheck = () => {
-    const checkInterval = setInterval(async () => {
-      // If no face result stored, stop checking
-      if (!window.faceRecognitionResult) {
-        clearInterval(checkInterval);
-        return;
-      }
-      
-      // Capture current frame to check if face is still there
-      if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
-        const video = cameraWindowRef.current.document.getElementById('cameraVideo');
-        if (video) {
-          // Quick face detection check (no recognition, just detection)
-          const canvas = document.createElement('canvas');
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-          const context = canvas.getContext('2d');
-          context.drawImage(video, 0, 0);
-          
-          canvas.toBlob(async (blob) => {
-            if (blob) {
-              try {
-                const formData = new FormData();
-                formData.append('image', blob, 'check.jpg');
-                
-                const response = await fetch('http://localhost:8000/verify_face_first', {
-                  method: 'POST',
-                  body: formData,
-                });
-                
-                const result = await response.json();
-                
-                // If face detected, update last face time
-                if (result.status === 'SUCCESS' || result.user) {
-                  lastFaceTimeRef.current = Date.now();
-                }
-              } catch (error) {
-                console.error('Face check error:', error);
-              }
-            }
-          }, 'image/jpeg', 0.5);
-        }
-      }
-      
-      // Check if 2 seconds have passed since last face detection
-      const timeSinceLastFace = Date.now() - lastFaceTimeRef.current;
-      if (timeSinceLastFace >= 2000) { // 2 seconds
-        console.log('👤 No face for 2 seconds - resetting for next person...');
-        
-        // Clear timeouts
-        if (faceTimeoutRef.current) {
-          clearTimeout(faceTimeoutRef.current);
-          faceTimeoutRef.current = null;
-        }
-        clearInterval(checkInterval);
-        
-        // Reset for next person - DIRECTLY to ready status
-        window.faceRecognitionResult = null;
-        setFaceScanned(false);
-        setScannedUserName('');
-        updateCameraStatus('📸 Ready for next person...');
-        
-        // Start face recognition again for next person
-        if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
-          const video = cameraWindowRef.current.document.getElementById('cameraVideo');
-          if (video) {
-            startContinuousFaceRecognition(video);
-          }
-        }
-      }
-    }, 1000); // Check every 1 second
+    // Since we already recognized the face, we just wait for either:
+    // 1. ID scan (handled by handleRFIDDetected)
+    // 2. Timeout (10 seconds - handled by faceTimeoutRef)
+    // 
+    // The "no face for 2 seconds" check is now disabled to prevent 
+    // continuous API calls that update analytics
+    
+    // If you want to re-enable it, you would need a simple face detection
+    // API endpoint that doesn't do recognition or log anything
+    console.log('Face presence monitoring: Relying on timeout mechanism');
   };
   
   const updateCameraStatus = (message, isWaiting = false) => {
@@ -1265,7 +1243,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         department: testResult.user ? testResult.user.department : 'FACE/ID MISMATCH',
         image_path: testResult.user ? testResult.user.image_path : '/static/images/placeholder.jpg',
         status: 'FAILED',
-        failure_reason: 'FACE/ID MISMATCH',
+        failure_reason: `Face Mismatch - ID Used: ${testResult.user ? testResult.user.id_no : 'Unknown'}`,
         log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
       };
     }
@@ -1289,7 +1267,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           department: testResult.recognized_user ? testResult.recognized_user.department : 'FACE/ID MISMATCH',
           image_path: testResult.recognized_user ? testResult.recognized_user.image_path : '/static/images/placeholder.jpg',
           status: 'FAILED',
-          failure_reason: 'FACE/ID MISMATCH',
+          failure_reason: `Face Mismatch - ID Used: ${testResult.scanned_id || 'Unknown'}`,
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'MISMATCH':
@@ -1299,7 +1277,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           department: testResult.scanned_user ? testResult.scanned_user.department : 'FACE MISMATCH',
           image_path: testResult.scanned_user ? testResult.scanned_user.image_path : '/static/images/placeholder.jpg',
           status: 'FAILED',
-          failure_reason: 'FACE MISMATCH',
+          failure_reason: `Face Mismatch - ID Used: ${testResult.scanned_user ? testResult.scanned_user.id_no : 'Unknown'}`,
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'FAIL_FACE_NOT_RECOGNIZED':
@@ -1310,7 +1288,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           department: 'FACE NOT RECOGNIZED',
           image_path: '/static/images/placeholder.jpg',
           status: 'FAILED',
-          failure_reason: 'FACE NOT RECOGNIZED',
+          failure_reason: 'Face Not Recognized',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'FAIL_NO_FACE':
@@ -1320,7 +1298,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           department: 'NO FACE DETECTED',
           image_path: '/static/images/placeholder.jpg',
           status: 'FAILED',
-          failure_reason: 'NO FACE DETECTED',
+          failure_reason: 'No Face Detected',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'FAIL_ID_NOT_FOUND':
@@ -1330,7 +1308,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           department: 'ID NOT FOUND',
           image_path: '/static/images/placeholder.jpg',
           status: 'FAILED',
-          failure_reason: 'ID NOT FOUND',
+          failure_reason: 'ID Not Found',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'FAIL_SPOOFING_DETECTED':
@@ -1340,7 +1318,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           department: 'PHOTO DETECTED',
           image_path: '/static/images/placeholder.jpg',
           status: 'FAILED',
-          failure_reason: 'PHOTO/FAKE FACE DETECTED',
+          failure_reason: 'Spoofing Detected',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       default:

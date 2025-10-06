@@ -32,6 +32,14 @@ class FaceRecognitionSystem:
         # --- BRAIN 2: THE RECOGNIZER (FaceNet - This is unchanged) ---
         self.recognizer = InceptionResnetV1(pretrained='vggface2').eval().to(self.device)
         print("Face Recognizer (FaceNet) loaded.")
+        
+        # --- BRAIN 3: OBJECT DETECTOR (YOLOv8n for phone/paper detection) ---
+        try:
+            self.object_detector = YOLO('yolov8n.pt')  # Pre-trained on COCO dataset
+            print("Object Detector (YOLOv8n) loaded for anti-spoofing.")
+        except Exception as e:
+            print(f"Warning: Object detector not loaded: {e}")
+            self.object_detector = None
 
         self.known_face_embeddings = {}
         self.known_face_names = []
@@ -48,6 +56,53 @@ class FaceRecognitionSystem:
         self.frame_buffer = []
         self.detection_history = []
         print("🔄 Anti-spoofing detection state reset")
+    
+    def detect_objects_in_frame(self, frame):
+        """
+        Detect objects that might be used for spoofing (phones, tablets, books, paper)
+        Returns: (is_suspicious, detected_objects_list)
+        """
+        if self.object_detector is None:
+            return False, []
+        
+        try:
+            # Run object detection
+            results = self.object_detector(frame, verbose=False, conf=0.4)
+            
+            if not results or len(results) == 0:
+                return False, []
+            
+            # COCO dataset class IDs for suspicious objects:
+            # 63: laptop, 67: cell phone, 73: book, 77: cell phone (alternative)
+            suspicious_classes = {
+                63: 'laptop',
+                67: 'cell phone', 
+                73: 'book',
+                77: 'cell phone'
+            }
+            
+            detected_objects = []
+            for result in results:
+                if hasattr(result, 'boxes') and result.boxes is not None:
+                    for box in result.boxes:
+                        class_id = int(box.cls[0])
+                        confidence = float(box.conf[0])
+                        
+                        if class_id in suspicious_classes and confidence > 0.4:
+                            obj_name = suspicious_classes[class_id]
+                            detected_objects.append({
+                                'object': obj_name,
+                                'confidence': confidence,
+                                'class_id': class_id
+                            })
+                            print(f"📱 Detected {obj_name} with confidence {confidence:.2f}")
+            
+            is_suspicious = len(detected_objects) > 0
+            return is_suspicious, detected_objects
+            
+        except Exception as e:
+            print(f"Error in object detection: {e}")
+            return False, []
 
     def detect_liveness(self, frame, face_bbox):
         """

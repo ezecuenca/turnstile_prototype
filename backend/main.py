@@ -1006,22 +1006,35 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
         current_time = datetime.now()
         today = date.today()
         
-        # Check for existing open attendance log (no time_out)
-        open_log = db.query(models.AttendanceLog).filter(
+        # Check for the MOST RECENT attendance log for today (to support multiple cycles)
+        existing_log = db.query(models.AttendanceLog).filter(
             models.AttendanceLog.user_id == recognized_user.id,
-            models.AttendanceLog.log_date == today,
-            models.AttendanceLog.time_out.is_(None)
-        ).first()
+            models.AttendanceLog.log_date == today
+        ).order_by(models.AttendanceLog.time_in.desc()).first()
         
-        if open_log:
-            # User is checking out
-            open_log.time_out = current_time
-            db.commit()
-            status_message = "TIME OUT"
-            log_time = open_log.time_out.strftime("%I:%M:%S %p")
-            print(f"✅ {recognized_user.full_name} checked OUT at {log_time}")
+        if existing_log:
+            if existing_log.time_out is None:
+                # User is checking out (first scan had TIME IN, second scan is TIME OUT)
+                existing_log.time_out = current_time
+                db.commit()
+                status_message = "TIME OUT"
+                log_time = existing_log.time_out.strftime("%I:%M:%S %p")
+                print(f"✅ {recognized_user.full_name} checked OUT at {log_time}")
+            else:
+                # User already completed a cycle (TIME IN + TIME OUT)
+                # Start a NEW cycle by creating a new TIME IN record
+                new_log = models.AttendanceLog(
+                    user_id=recognized_user.id,
+                    time_in=current_time,
+                    log_date=today
+                )
+                db.add(new_log)
+                db.commit()
+                status_message = "TIME IN"
+                log_time = new_log.time_in.strftime("%I:%M:%S %p")
+                print(f"✅ {recognized_user.full_name} starting NEW cycle - checked IN at {log_time}")
         else:
-            # User is checking in
+            # User is checking in (first scan)
             new_log = models.AttendanceLog(
                 user_id=recognized_user.id,
                 time_in=current_time,
@@ -1116,6 +1129,25 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
     recognized_user = None
     try:
         frame_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        
+        # OBJECT DETECTION: Check for phones, tablets, books, paper
+        print("Checking for suspicious objects (phones, paper, etc.)...")
+        is_suspicious, detected_objects = face_system.detect_objects_in_frame(frame)
+        
+        if is_suspicious:
+            object_names = [obj['object'] for obj in detected_objects]
+            object_list = ', '.join(set(object_names))
+            print(f"🚫 SUSPICIOUS OBJECTS DETECTED: {object_list}")
+            log_failed_scan(db, id_no or "UNKNOWN", "Spoofing Detected", f"Suspicious object detected: {object_list}")
+            
+            return {
+                "status": "FAIL_SPOOFING_DETECTED",
+                "message": f"Suspicious object detected: {object_list}. Please use your real face.",
+                "failure_reason": f"Object detected - {object_list}",
+                "detected_objects": detected_objects,
+                "timestamp": datetime.now().isoformat()
+            }
+        
         print("Running YOLOv8 face detection...")
         results = face_system.detector(frame, verbose=False, imgsz=320)
         
@@ -1229,42 +1261,76 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
                 },
                 "scanned_id": id_no
             }
+        
+        # SUCCESS - ID matches face, log attendance
+        current_time = datetime.now()
+        today = date.today()
+        
+        # Check for the MOST RECENT attendance log for today (to support multiple cycles)
+        existing_log = db.query(models.AttendanceLog).filter(
+            models.AttendanceLog.user_id == recognized_user.id,
+            models.AttendanceLog.log_date == today
+        ).order_by(models.AttendanceLog.time_in.desc()).first()
+        
+        if existing_log:
+            if existing_log.time_out is None:
+                # User is checking out (first scan had TIME IN, second scan is TIME OUT)
+                existing_log.time_out = current_time
+                db.commit()
+                status_message = "TIME OUT"
+                log_time = existing_log.time_out.strftime("%I:%M:%S %p")
+                print(f"✅ {recognized_user.full_name} checked OUT at {log_time}")
+            else:
+                # User already completed a cycle (TIME IN + TIME OUT)
+                # Start a NEW cycle by creating a new TIME IN record
+                new_log = models.AttendanceLog(
+                    user_id=recognized_user.id,
+                    time_in=current_time,
+                    log_date=today
+                )
+                db.add(new_log)
+                db.commit()
+                status_message = "TIME IN"
+                log_time = new_log.time_in.strftime("%I:%M:%S %p")
+                print(f"✅ {recognized_user.full_name} starting NEW cycle - checked IN at {log_time}")
+        else:
+            # User is checking in (first scan)
+            new_log = models.AttendanceLog(
+                user_id=recognized_user.id,
+                time_in=current_time,
+                log_date=today
+            )
+            db.add(new_log)
+            db.commit()
+            status_message = "TIME IN"
+            log_time = new_log.time_in.strftime("%I:%M:%S %p")
+            print(f"✅ {recognized_user.full_name} checked IN at {log_time}")
+        
+        print("✅ Final Result: SUCCESS - Face + ID Match!")
+        return {
+            "status": "SUCCESS",
+            "message": "Face and ID verified successfully",
+            "user": {
+                "full_name": recognized_user.full_name,
+                "id_no": recognized_user.id_no,
+                "role": recognized_user.role.value,
+                "department": recognized_user.department.name if recognized_user.department else "Unknown",
+                "image_path": recognized_user.image_path,
+                "folder_name": recognized_user.folder_name
+            },
+            "attendance": {
+                "action": status_message,
+                "time": log_time,
+                "date": today.strftime("%Y-%m-%d")
+            },
+            "id_verified": True
+        }
     
-    # SUCCESS - Log attendance
-    current_time = datetime.now()
-    today = date.today()
-    
-    # Check for existing open attendance log (no time_out)
-    open_log = db.query(models.AttendanceLog).filter(
-        models.AttendanceLog.user_id == recognized_user.id,
-        models.AttendanceLog.log_date == today,
-        models.AttendanceLog.time_out.is_(None)
-    ).first()
-    
-    if open_log:
-        # User is checking out
-        open_log.time_out = current_time
-        db.commit()
-        status_message = "TIME OUT"
-        log_time = open_log.time_out.strftime("%I:%M:%S %p")
-        print(f"✅ {recognized_user.full_name} checked OUT at {log_time}")
-    else:
-        # User is checking in
-        new_log = models.AttendanceLog(
-            user_id=recognized_user.id,
-            time_in=current_time,
-            log_date=today
-        )
-        db.add(new_log)
-        db.commit()
-        status_message = "TIME IN"
-        log_time = new_log.time_in.strftime("%I:%M:%S %p")
-        print(f"✅ {recognized_user.full_name} checked IN at {log_time}")
-    
-    print("✅ Final Result: SUCCESS - Face Recognized!")
+    # If no ID was provided, just return face recognition result WITHOUT logging attendance
+    print("✅ Face Recognized - Waiting for ID scan to complete verification")
     return {
         "status": "SUCCESS",
-        "message": "Face recognized successfully",
+        "message": "Face recognized - Please scan ID to confirm",
         "user": {
             "full_name": recognized_user.full_name,
             "id_no": recognized_user.id_no,
@@ -1273,12 +1339,7 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
             "image_path": recognized_user.image_path,
             "folder_name": recognized_user.folder_name
         },
-        "attendance": {
-            "action": status_message,
-            "time": log_time,
-            "date": today.strftime("%Y-%m-%d")
-        },
-        "id_verified": id_no == recognized_user.id_no if id_no else False
+        "id_verified": False
     }
 
 @app.post("/verify_json")
@@ -1386,18 +1447,33 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
         current_time = datetime.now()
         today = date.today()
         
-        open_log = db.query(models.AttendanceLog).filter(
+        # Check for the MOST RECENT attendance log for today (to support multiple cycles)
+        existing_log = db.query(models.AttendanceLog).filter(
             models.AttendanceLog.user_id == recognized_user.id,
-            models.AttendanceLog.log_date == today,
-            models.AttendanceLog.time_out.is_(None)
-        ).first()
+            models.AttendanceLog.log_date == today
+        ).order_by(models.AttendanceLog.time_in.desc()).first()
         
-        if open_log:
-            open_log.time_out = current_time
-            db.commit()
-            status_message = "TIME OUT"
-            log_time = open_log.time_out.strftime("%I:%M:%S %p")
+        if existing_log:
+            if existing_log.time_out is None:
+                # User is checking out (first scan had TIME IN, second scan is TIME OUT)
+                existing_log.time_out = current_time
+                db.commit()
+                status_message = "TIME OUT"
+                log_time = existing_log.time_out.strftime("%I:%M:%S %p")
+            else:
+                # User already completed a cycle (TIME IN + TIME OUT)
+                # Start a NEW cycle by creating a new TIME IN record
+                new_log = models.AttendanceLog(
+                    user_id=recognized_user.id,
+                    time_in=current_time,
+                    log_date=today
+                )
+                db.add(new_log)
+                db.commit()
+                status_message = "TIME IN"
+                log_time = new_log.time_in.strftime("%I:%M:%S %p")
         else:
+            # User is checking in (first scan)
             new_log = models.AttendanceLog(
                 user_id=recognized_user.id,
                 time_in=current_time,
@@ -1521,11 +1597,14 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
                     if not last_scan or (current_time - last_scan).total_seconds() > COOLDOWN_SECONDS:
                         last_scan_times[user.id] = current_time
                         today = date.today()
-                        open_log = db.query(models.AttendanceLog).filter(models.AttendanceLog.user_id == user.id, models.AttendanceLog.log_date == today, models.AttendanceLog.time_out.is_(None)).first()
-                        if open_log:
-                            open_log.time_out = current_time; db.commit(); status_message = "Time Out"; log_time = open_log.time_out.strftime("%I:%M:%S %p")
+                        existing_log = db.query(models.AttendanceLog).filter(models.AttendanceLog.user_id == user.id, models.AttendanceLog.log_date == today).order_by(models.AttendanceLog.time_in.desc()).first()
+                        if existing_log:
+                            if existing_log.time_out is None:
+                                existing_log.time_out = current_time; db.commit(); status_message = "Time Out"; log_time = existing_log.time_out.strftime("%I:%M:%S %p")
+                            else:
+                                new_log = models.AttendanceLog(user_id=user.id, time_in=current_time, log_date=today); db.add(new_log); db.commit(); status_message = "Time In"; log_time = new_log.time_in.strftime("%I:%M:%S %p")
                         else:
-                            new_log = models.AttendanceLog(user_id=user.id, time_in=current_time); db.add(new_log); db.commit(); status_message = "Time In"; log_time = new_log.time_in.strftime("%I:%M:%S %p")
+                            new_log = models.AttendanceLog(user_id=user.id, time_in=current_time, log_date=today); db.add(new_log); db.commit(); status_message = "Time In"; log_time = new_log.time_in.strftime("%I:%M:%S %p")
                         latest_scan_data = {"full_name": user.full_name, "id_no": user.id_no, "image_path": user.image_path, "role": user.role.value, "department": user.department.name if user.department else "Unknown", "status": status_message, "log_time": log_time}
             today = date.today()
             total_entries_today = db.query(models.AttendanceLog).filter(models.AttendanceLog.log_date == today).count()

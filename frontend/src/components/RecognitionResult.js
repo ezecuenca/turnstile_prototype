@@ -8,7 +8,9 @@ function RecognitionResult({ recognition }) {
   
 
   // Determine if this is a success or failure case
-  const isSuccess = recognition.status === 'TIME IN' || recognition.status === 'TIME OUT';
+  const isSuccess = recognition.status === 'TIME IN' || 
+                    recognition.status === 'TIME OUT' || 
+                    recognition.status === 'ALREADY COMPLETED';
   const isFailed = recognition.status === 'FAILED';
 
   return (
@@ -22,7 +24,7 @@ function RecognitionResult({ recognition }) {
         <p className="department">{recognition.department}</p>
         <p className="id-no">ID No: {recognition.id_no}</p>
         <p className={`${isSuccess ? 'success-text' : 'failed-text'}`}>
-          {isSuccess ? 'SUCCESS' : 'FAILED'}
+          {isSuccess ? (recognition.status === 'ALREADY COMPLETED' ? 'ALREADY COMPLETED TODAY' : 'SUCCESS') : 'FAILED'}
         </p>
         {isFailed && recognition.failure_reason && (
           <p className="failure-reason">{recognition.failure_reason}</p>
