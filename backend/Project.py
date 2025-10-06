@@ -85,13 +85,13 @@ class FaceRecognitionSystem:
         # 6. FREQUENCY ANALYSIS - Screen refresh patterns
         frequency_score = self._analyze_frequency_patterns(gray_face)
         
-        # Enhanced scoring with more weight on screen detection
+        # Enhanced scoring with MORE weight on screen and color detection
         liveness_score = (
-            (motion_score * 0.25) + 
-            (texture_score * 0.20) + 
-            (depth_score * 0.20) + 
-            (screen_score * 0.20) + 
-            (color_score * 0.10) + 
+            (motion_score * 0.20) + 
+            (texture_score * 0.15) + 
+            (depth_score * 0.15) + 
+            (screen_score * 0.30) +  # Increased from 0.20 to 0.30
+            (color_score * 0.15) +    # Increased from 0.10 to 0.15
             (frequency_score * 0.05)
         )
         
@@ -107,14 +107,18 @@ class FaceRecognitionSystem:
         if len(self.detection_history) > self.max_history:
             self.detection_history.pop(0)
         
-        # IMPROVED THRESHOLD LOGIC FOR BETTER INITIAL DETECTION
-        # For first few detections (after reset), use more lenient thresholds
-        if len(self.detection_history) < 3:
-            # More lenient for initial detections to avoid false negatives
-            is_live = liveness_score > 0.55  # Lower threshold for first few detections
+        # IMPROVED THRESHOLD LOGIC WITH ENHANCED SCREEN DETECTION
+        # Check if showing VERY STRONG screen indicators (both low)
+        if screen_score < 0.3 and color_score < 0.3:
+            # Very strong screen indicators detected - be strict
+            is_live = liveness_score > 0.70
+            reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [STRONG SCREEN DETECTED]"
+        elif len(self.detection_history) < 3:
+            # Initial detections - lenient to allow real faces
+            is_live = liveness_score > 0.55
             reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [INITIAL]"
         elif len(self.detection_history) < 5:
-            # Moderate threshold for early detections
+            # Early detections - moderate threshold
             is_live = liveness_score > 0.60
             reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [EARLY]"
         else:
@@ -125,13 +129,13 @@ class FaceRecognitionSystem:
             avg_screen_score = sum(recent_screen_scores) / len(recent_screen_scores)
             avg_color_score = sum(recent_color_scores) / len(recent_color_scores)
             
-            # If consistently showing screen-like characteristics, be more strict
-            if avg_screen_score < 0.4 or avg_color_score < 0.4:
+            # If consistently showing screen-like characteristics (BOTH low), be more strict
+            if avg_screen_score < 0.35 and avg_color_score < 0.35:
                 # Increase threshold for screen-like inputs
-                is_live = liveness_score > 0.80  # Much stricter threshold
+                is_live = liveness_score > 0.75  # Stricter threshold
                 reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [SCREEN-STRICT]"
             else:
-                is_live = liveness_score > 0.65  # Normal threshold
+                is_live = liveness_score > 0.63  # Normal threshold
                 reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f}"
         
         return is_live, reason

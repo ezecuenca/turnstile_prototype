@@ -983,7 +983,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
     
     if not faces_detected:
         print("❌ Final Result: FAIL (No face detected in image)")
-        log_failed_scan(db, id_no, "no_face_detected", "No face detected in the captured image")
+        # Note: Not logging as failed scan - no face detected is not a security issue
         return {"status": "FAIL_NO_FACE"}
     
     if not recognized_user:
@@ -1127,6 +1127,30 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
             x1, y1, x2, y2, confidence, _ = detection
             print(f"Face detection box: ({x1:.1f}, {y1:.1f}, {x2:.1f}, {y2:.1f}), confidence: {confidence:.3f}")
             
+            # FACE QUALITY CHECK: Ensure face is large enough and well-captured
+            face_width = x2 - x1
+            face_height = y2 - y1
+            face_area = face_width * face_height
+            frame_area = frame.shape[0] * frame.shape[1]
+            face_ratio = face_area / frame_area
+            
+            print(f"Face size: {face_width:.1f}x{face_height:.1f}, Area ratio: {face_ratio:.3f}")
+            
+            # Reject if face is too small (less than 8% of frame) or detection confidence is too low
+            if face_ratio < 0.08:
+                print(f"❌ Face too small: {face_ratio:.3f} < 0.08 (only {face_ratio*100:.1f}% of frame)")
+                return {"status": "FAIL_NO_FACE", "message": "Face too small or partially visible - please move closer"}
+            
+            if confidence < 0.6:
+                print(f"❌ Detection confidence too low: {confidence:.3f} < 0.6")
+                return {"status": "FAIL_NO_FACE", "message": "Face not clearly visible - please face the camera"}
+            
+            if face_width < 80 or face_height < 80:
+                print(f"❌ Face dimensions too small: {face_width:.1f}x{face_height:.1f} (minimum 80x80)")
+                return {"status": "FAIL_NO_FACE", "message": "Face too small - please move closer to camera"}
+            
+            print(f"✅ Face quality check passed: size={face_width:.1f}x{face_height:.1f}, ratio={face_ratio:.3f}, conf={confidence:.3f}")
+            
             # ANTI-SPOOFING: Check if this is a live face
             print("Running anti-spoofing liveness detection...")
             is_live, liveness_reason = face_system.detect_liveness(frame, (x1, y1, x2, y2))
@@ -1170,7 +1194,7 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
                 print("Failed to get FaceNet embedding")
         else:
             print("❌ No faces detected by YOLOv8")
-            log_failed_scan(db, id_no or "UNKNOWN", "No Face Detected", "No face detected in the captured image")
+            # Note: Not logging as failed scan - no face detected is not a security issue
             return {"status": "FAIL_NO_FACE", "message": "No face detected in image"}
             
     except Exception as e:
@@ -1326,7 +1350,7 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
         faces_detected = False
     
     if not faces_detected:
-        log_failed_scan(db, id_no, "no_face_detected", "No face detected in the captured image")
+        # Note: Not logging as failed scan - no face detected is not a security issue
         return {
             "status": "FAIL_NO_FACE",
             "captured_image": captured_image_json,
