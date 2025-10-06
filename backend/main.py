@@ -29,7 +29,7 @@ from reportlab.lib.enums import TA_CENTER, TA_LEFT
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-from fastapi import File, UploadFile, Form
+from fastapi import File, UploadFile, Form, Body
 import numpy as np
 
 from fastapi import HTTPException, status
@@ -1064,6 +1064,198 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
                 "folder_name": scanned_user.folder_name
             }
         }
+
+@app.post("/log_failed_scan")
+async def log_failed_scan_endpoint(
+    scanned_id: str = Body(...),
+    failure_type: str = Body(...),
+    failure_reason: str = Body(...),
+    db: Session = Depends(get_db)
+):
+    """
+    Log a failed scan attempt (called from frontend when mismatch is detected)
+    """
+    try:
+        log_failed_scan(db, scanned_id, failure_type, failure_reason)
+        return {
+            "status": "SUCCESS",
+            "message": "Failed scan logged successfully"
+        }
+    except Exception as e:
+        print(f"❌ Error logging failed scan: {e}")
+        return {
+            "status": "ERROR",
+            "message": str(e)
+        }
+
+@app.post("/verify_face_first")
+async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(None), db: Session = Depends(get_db)):
+    """
+    FAST VERIFICATION: Face Recognition First, Then ID Scan Confirmation
+    1. Capture and recognize face immediately (FAST)
+    2. Return recognized user info instantly
+    3. Verify with ID scan for final confirmation (REQUIRED for attendance)
+    
+    Note: If id_no is not provided, face recognition happens but attendance is NOT logged yet.
+          ID scan is required to complete the verification and log attendance.
+    """
+    print(f"\n--- FAST VERIFICATION: Face Recognition First ---")
+    print(f"Image filename: {image.filename}")
+    if id_no:
+        print(f"Optional ID provided: {id_no}")
+    
+    contents = await image.read()
+    nparr = np.frombuffer(contents, np.uint8)
+    frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+    
+    # Reset anti-spoofing detection state for fresh verification
+    # This prevents false positives from previous detection history
+    face_system.reset_detection_state()
+    print("🔄 Detection state reset for new verification")
+    
+    recognized_user = None
+    try:
+        frame_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        print("Running YOLOv8 face detection...")
+        results = face_system.detector(frame, verbose=False, imgsz=320)
+        
+        if results and results[0].boxes.data.tolist():
+            detections = results[0].boxes.data.tolist()
+            print(f"YOLOv8 detected {len(detections)} faces")
+            
+            detection = detections[0]  # Take first detection
+            x1, y1, x2, y2, confidence, _ = detection
+            print(f"Face detection box: ({x1:.1f}, {y1:.1f}, {x2:.1f}, {y2:.1f}), confidence: {confidence:.3f}")
+            
+            # ANTI-SPOOFING: Check if this is a live face
+            print("Running anti-spoofing liveness detection...")
+            is_live, liveness_reason = face_system.detect_liveness(frame, (x1, y1, x2, y2))
+            print(f"Liveness check result: {is_live} - {liveness_reason}")
+            
+            if not is_live:
+                print(f"🚫 SPOOFING DETECTED: {liveness_reason}")
+                log_failed_scan(db, id_no or "UNKNOWN", "Spoofing Detected", f"Photo/fake face detected - {liveness_reason}")
+                
+                return {
+                    "status": "FAIL_SPOOFING_DETECTED",
+                    "message": "Photo or fake face detected. Please use a live camera.",
+                    "failure_reason": f"Spoofing detected - {liveness_reason}",
+                    "timestamp": datetime.now().isoformat()
+                }
+            
+            face_image = frame_pil.crop((int(x1), int(y1), int(x2), int(y2)))
+            print(f"Cropped face image size: {face_image.size}")
+            
+            print("Getting FaceNet embedding...")
+            current_embedding = face_system.get_embedding(face_image)
+            
+            if current_embedding is not None:
+                print("Comparing with known faces...")
+                best_match_name, min_distance = None, float('inf')
+                
+                for name, known_embedding in face_system.known_face_embeddings.items():
+                    dist = (current_embedding - known_embedding).norm().item()
+                    if dist < min_distance:
+                        min_distance, best_match_name = dist, name
+                
+                print(f"Best match: {best_match_name} with distance: {min_distance:.3f}")
+                
+                if best_match_name and min_distance < 1.0:  # Balanced threshold
+                    recognized_user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
+                    if recognized_user:
+                        print(f"✅ Face Recognized As: {recognized_user.full_name} ({recognized_user.id_no})")
+                else:
+                    print(f"No confident match found (best distance: {min_distance:.3f}, threshold: 1.0)")
+            else:
+                print("Failed to get FaceNet embedding")
+        else:
+            print("❌ No faces detected by YOLOv8")
+            log_failed_scan(db, id_no or "UNKNOWN", "No Face Detected", "No face detected in the captured image")
+            return {"status": "FAIL_NO_FACE", "message": "No face detected in image"}
+            
+    except Exception as e:
+        print(f"❌ Error during face recognition: {e}")
+        import traceback
+        traceback.print_exc()
+        log_failed_scan(db, id_no or "UNKNOWN", "System Error", f"Face recognition error: {str(e)}")
+        return {"status": "FAIL_SYSTEM_ERROR", "message": "Face recognition system error"}
+    
+    # If no face was recognized
+    if not recognized_user:
+        print("❌ Final Result: Face not recognized")
+        log_failed_scan(db, id_no or "UNKNOWN", "Face Mismatch", "Face not found in database")
+        return {
+            "status": "FAIL_FACE_NOT_RECOGNIZED",
+            "message": "Face not recognized in database"
+        }
+    
+    # If ID was provided, verify it matches
+    if id_no:
+        if recognized_user.id_no != id_no:
+            print(f"⚠️ ID Mismatch: Face says '{recognized_user.id_no}' but ID scan says '{id_no}'")
+            log_failed_scan(db, id_no, "Face Mismatch", f"Face recognized as {recognized_user.full_name} but ID scanned as {id_no}")
+            return {
+                "status": "MISMATCH_WARNING",
+                "message": "Face and ID don't match",
+                "recognized_user": {
+                    "full_name": recognized_user.full_name,
+                    "id_no": recognized_user.id_no,
+                    "role": recognized_user.role.value,
+                    "department": recognized_user.department.name if recognized_user.department else "Unknown",
+                },
+                "scanned_id": id_no
+            }
+    
+    # SUCCESS - Log attendance
+    current_time = datetime.now()
+    today = date.today()
+    
+    # Check for existing open attendance log (no time_out)
+    open_log = db.query(models.AttendanceLog).filter(
+        models.AttendanceLog.user_id == recognized_user.id,
+        models.AttendanceLog.log_date == today,
+        models.AttendanceLog.time_out.is_(None)
+    ).first()
+    
+    if open_log:
+        # User is checking out
+        open_log.time_out = current_time
+        db.commit()
+        status_message = "TIME OUT"
+        log_time = open_log.time_out.strftime("%I:%M:%S %p")
+        print(f"✅ {recognized_user.full_name} checked OUT at {log_time}")
+    else:
+        # User is checking in
+        new_log = models.AttendanceLog(
+            user_id=recognized_user.id,
+            time_in=current_time,
+            log_date=today
+        )
+        db.add(new_log)
+        db.commit()
+        status_message = "TIME IN"
+        log_time = new_log.time_in.strftime("%I:%M:%S %p")
+        print(f"✅ {recognized_user.full_name} checked IN at {log_time}")
+    
+    print("✅ Final Result: SUCCESS - Face Recognized!")
+    return {
+        "status": "SUCCESS",
+        "message": "Face recognized successfully",
+        "user": {
+            "full_name": recognized_user.full_name,
+            "id_no": recognized_user.id_no,
+            "role": recognized_user.role.value,
+            "department": recognized_user.department.name if recognized_user.department else "Unknown",
+            "image_path": recognized_user.image_path,
+            "folder_name": recognized_user.folder_name
+        },
+        "attendance": {
+            "action": status_message,
+            "time": log_time,
+            "date": today.strftime("%Y-%m-%d")
+        },
+        "id_verified": id_no == recognized_user.id_no if id_no else False
+    }
 
 @app.post("/verify_json")
 async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFile = File(...), db: Session = Depends(get_db)):

@@ -25,6 +25,10 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const [rfidUser, setRfidUser] = useState(null);
   const [isRFIDMode, setIsRFIDMode] = useState(false);
   
+  // Face Recognition Status Indicator
+  const [faceScanned, setFaceScanned] = useState(false);
+  const [scannedUserName, setScannedUserName] = useState('');
+  
   // Audit Retention Modal State
   const [showAuditRetentionModal, setShowAuditRetentionModal] = useState(false);
   
@@ -123,34 +127,128 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   };
 
   // RFID Integration Functions
-  const handleRFIDDetected = (rfidData) => {
+  const handleRFIDDetected = async (rfidData) => {
     console.log('🎉 RFID Card detected in dashboard:', rfidData);
     setRfidDetected(rfidData.rfid_uid);
     setRfidUser(rfidData.user);
-    setIsRFIDMode(true);
     
-    // Auto-start face recognition for the detected user
-    if (rfidData.user) {
-      console.log('Starting face recognition for:', rfidData.user.full_name);
-      setSelectedUserId(rfidData.user.id_no);
+    // Get the stored face recognition result
+    const faceResult = window.faceRecognitionResult;
+    
+    if (!faceResult) {
+      console.log('⚠️ RFID scanned but no face recognized yet');
+      updateCameraStatus('⚠️ Please show your face first, then scan ID', false);
+      return;
+    }
+    
+    // NEW FACE-FIRST FLOW:
+    // RFID is scanned AFTER face recognition, so use it to confirm
+    if (rfidData.user && faceResult && faceResult.user) {
+      console.log('✅ RFID Confirmation for face-recognized user');
       
-      // If camera is already open (preview mode), just start recognition
-      if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
-        console.log('📹 Camera already open, starting face recognition...');
-        startAutoCaptureForRFID(rfidData.user);
+      // Check if RFID matches the face-recognized user
+      if (faceResult.user.id_no === rfidData.user.id_no) {
+        console.log('✅ MATCH: RFID confirms face recognition');
         
-        // Update camera window status
-        const statusElement = cameraWindowRef.current.document.querySelector('.status');
-        if (statusElement) {
-          statusElement.innerHTML = `<p>✅ RFID detected! Starting face recognition for ${rfidData.user.full_name}</p>`;
-          statusElement.className = 'status';
-        }
+        // NOW show the result - SUCCESS!
+        // Format it properly for RecognitionResult component
+        setTestResult({
+          status: 'SUCCESS',
+          user: faceResult.user,
+          attendance: faceResult.attendance,
+          id_verified: true,
+          rfid_confirmed: true,
+          isRFIDMode: true
+        });
+        
+        updateCameraStatus('✅ SUCCESS - Match confirmed!');
+        
+        // Refresh stats after successful verification
+        fetchCurrentStats();
+        
+        // Show result for 1.5 seconds, then start new cycle
+        setTimeout(() => {
+          console.log('🔄 Starting new verification cycle...');
+          setTestResult(null);
+          setRfidDetected(null);
+          setRfidUser(null);
+          window.faceRecognitionResult = null; // Clear stored result
+          setFaceScanned(false); // Clear face scanned indicator
+          setScannedUserName('');
+          
+          // Update camera status for new cycle
+          updateCameraStatus('📸 Ready for next person - Show your face to the camera');
+          
+          // Start face recognition again for next person
+          if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
+            const video = cameraWindowRef.current.document.getElementById('cameraVideo');
+            if (video) {
+              startContinuousFaceRecognition(video);
+            }
+          }
+        }, 1500);
       } else {
-        // Camera not open, start full camera flow
-        startCameraForRFIDUser(rfidData.user);
+        console.log('⚠️ MISMATCH: RFID does not match face');
+        
+        // Log the failed scan to backend
+        try {
+          await fetch('http://localhost:8000/log_failed_scan', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              scanned_id: rfidData.user.id_no,
+              failure_type: 'Face Mismatch',
+              failure_reason: `Face recognized as ${faceResult.user.full_name} (${faceResult.user.id_no}) but ID scanned as ${rfidData.user.full_name} (${rfidData.user.id_no})`
+            })
+          });
+          console.log('✅ Failed scan logged to backend');
+        } catch (error) {
+          console.error('❌ Error logging failed scan:', error);
+        }
+        
+        // NOW show the result - MISMATCH/FAILED!
+        // Display the ID card information (scanned_user), not the face
+        setTestResult({
+          status: 'MISMATCH_WARNING',
+          user: rfidData.user, // Show ID card user info
+          recognized_user: faceResult.user, // Store face for error message
+          scanned_user: rfidData.user,
+          isRFIDMode: true
+        });
+        
+        updateCameraStatus('❌ MISMATCH - Face and ID do not match!');
+        // Removed error message - result card will show the failure
+        
+        // Refresh stats after failed verification
+        fetchCurrentStats();
+        
+        // Show result for 1.5 seconds, then start new cycle
+        setTimeout(() => {
+          console.log('🔄 Starting new verification cycle after mismatch...');
+          setTestResult(null);
+          setRfidDetected(null);
+          setRfidUser(null);
+          window.faceRecognitionResult = null; // Clear stored result
+          setFaceScanned(false); // Clear face scanned indicator
+          setScannedUserName('');
+          
+          // Update camera status for new cycle
+          updateCameraStatus('📸 Ready for next person - Show your face to the camera');
+          
+          // Start face recognition again for next person
+          if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
+            const video = cameraWindowRef.current.document.getElementById('cameraVideo');
+            if (video) {
+              startContinuousFaceRecognition(video);
+            }
+          }
+        }, 1500);
       }
     } else {
-      console.error('❌ No user data in RFID detection');
+      console.log('⚠️ Invalid face or RFID data');
+      updateCameraStatus('⚠️ Error - Please try again', false);
     }
   };
 
@@ -160,9 +258,11 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   };
 
   const handleStartRFIDScanning = async () => {
-    console.log('🎥 Opening camera preview for RFID scanning...');
+    console.log('🎥 Opening camera for FACE-FIRST recognition...');
+    console.log('📋 Flow: 1. Face Recognition → 2. RFID Confirmation');
     try {
       setError(null);
+      setTestResult(null);
       setIsLoading(true);
       
       // Get available devices first
@@ -270,8 +370,8 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
             <div class="controls">
               <button id="closeBtn" class="btn-danger">❌ Close</button>
             </div>
-            <div class="status waiting">
-              <p>⏳ Waiting for RFID card... Tap your card to start face recognition</p>
+            <div class="status">
+              <p>📸 Recognizing face... Show your face to the camera</p>
             </div>
           </div>
         </body>
@@ -294,6 +394,10 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         cameraWindow.onbeforeunload = () => {
           stopCamera();
         };
+        
+        // FACE-FIRST: Start continuous face recognition immediately
+        console.log('🚀 Starting continuous face recognition...');
+        startContinuousFaceRecognition(video);
       };
       
       setIsLoading(false);
@@ -488,7 +592,8 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         formData.append('id_no', user.id_no);
         
         try {
-          const response = await fetch('http://localhost:8000/verify', {
+          // UPDATED: Use new face-first verification for faster RFID scanning
+          const response = await fetch('http://localhost:8000/verify_face_first', {
             method: 'POST',
             body: formData,
           });
@@ -540,32 +645,76 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         image_path: result.user?.image_path || '/static/images/placeholder.jpg',
         log_time: result.attendance?.time || currentTime,
         isRFIDMode: true,
-        rfid_uid: rfidDetected
+        rfid_uid: rfidDetected,
+        id_verified: result.id_verified
       };
         return formattedResult;
-    } else if (result.status === 'MISMATCH') {
+    } else if (result.status === 'MISMATCH_WARNING') {
+      // New status from face-first verification
       return {
-        status: 'FAILED', // RecognitionResult expects 'FAILED' for failures
-        full_name: result.scanned_user.full_name,
-        id_no: result.scanned_user.id_no,
-        department: result.scanned_user.department,
-        role: result.scanned_user.role,
-        image_path: result.scanned_user.image_path,
+        status: 'FAILED',
+        full_name: result.recognized_user?.full_name || rfidUser.full_name,
+        id_no: result.recognized_user?.id_no || rfidUser.id_no,
+        department: result.recognized_user?.department || rfidUser.department,
+        role: result.recognized_user?.role || rfidUser.role,
+        image_path: result.recognized_user?.image_path || rfidUser.image_path,
         log_time: currentTime,
-        failure_reason: `Face mismatch - ID used (${result.scanned_user.id_no})`,
+        failure_reason: `Face/ID Mismatch - Face: ${result.recognized_user?.full_name}, ID: ${result.scanned_id}`,
         isRFIDMode: true,
         rfid_uid: rfidDetected
       };
-    } else {
+    } else if (result.status === 'MISMATCH') {
+      // Legacy status from old endpoint
       return {
-        status: 'FAILED', // RecognitionResult expects 'FAILED' for failures
+        status: 'FAILED',
+        full_name: result.scanned_user?.full_name || rfidUser.full_name,
+        id_no: result.scanned_user?.id_no || rfidUser.id_no,
+        department: result.scanned_user?.department || rfidUser.department,
+        role: result.scanned_user?.role || rfidUser.role,
+        image_path: result.scanned_user?.image_path || rfidUser.image_path,
+        log_time: currentTime,
+        failure_reason: `Face mismatch - ID used (${result.scanned_user?.id_no})`,
+        isRFIDMode: true,
+        rfid_uid: rfidDetected
+      };
+    } else if (result.status === 'FAIL_FACE_NOT_RECOGNIZED') {
+      // New status from face-first verification
+      return {
+        status: 'FAILED',
         full_name: rfidUser.full_name,
         id_no: rfidUser.id_no,
         department: rfidUser.department,
         role: rfidUser.role,
         image_path: rfidUser.image_path,
         log_time: currentTime,
-        failure_reason: 'No face detected',
+        failure_reason: 'Face not recognized in database',
+        isRFIDMode: true,
+        rfid_uid: rfidDetected
+      };
+    } else if (result.status === 'FAIL_SPOOFING_DETECTED') {
+      return {
+        status: 'FAILED',
+        full_name: rfidUser.full_name,
+        id_no: rfidUser.id_no,
+        department: rfidUser.department,
+        role: rfidUser.role,
+        image_path: rfidUser.image_path,
+        log_time: currentTime,
+        failure_reason: 'Spoofing detected - Photo/fake face',
+        isRFIDMode: true,
+        rfid_uid: rfidDetected
+      };
+    } else {
+      // Default failure handling
+      return {
+        status: 'FAILED',
+        full_name: rfidUser.full_name,
+        id_no: rfidUser.id_no,
+        department: rfidUser.department,
+        role: rfidUser.role,
+        image_path: rfidUser.image_path,
+        log_time: currentTime,
+        failure_reason: result.message || 'Verification failed',
         isRFIDMode: true,
         rfid_uid: rfidDetected
       };
@@ -814,38 +963,140 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     }, 2000);
   };
 
+  // NEW: One-time face recognition for face-first flow
+  const startContinuousFaceRecognition = (videoElement) => {
+    console.log('📸 Capturing face for recognition (one time)...');
+    
+    // Wait 1 second for camera to stabilize, then capture ONCE
+    setTimeout(() => {
+      if (!cameraWindowRef.current || cameraWindowRef.current.closed) {
+        console.log('Camera closed, skipping face recognition');
+    return;
+      }
+      
+      console.log('📷 Capturing frame for face recognition...');
+      captureFaceForRecognition(videoElement);
+    }, 1000);
+  };
+  
+  const updateCameraStatus = (message, isWaiting = false) => {
+    if (!cameraWindowRef.current || cameraWindowRef.current.closed) return;
+    
+    const statusDiv = cameraWindowRef.current.document.querySelector('.status');
+    if (statusDiv) {
+      statusDiv.className = isWaiting ? 'status waiting' : 'status';
+      statusDiv.innerHTML = `<p>${message}</p>`;
+    }
+  };
+  
+  const captureFaceForRecognition = (videoElement) => {
+    if (!videoElement) return;
+    
+    console.log('📸 Capturing face frame...');
+    updateCameraStatus('📸 Processing face...');
+    
+    // Create canvas to capture frame
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    
+    canvas.width = videoElement.videoWidth;
+    canvas.height = videoElement.videoHeight;
+    
+    context.drawImage(videoElement, 0, 0);
+    
+    // Convert to blob and send for recognition
+    canvas.toBlob(async (blob) => {
+      if (blob) {
+        await testFaceRecognition(blob);
+      }
+    }, 'image/jpeg', 0.8);
+  };
+
   // Manual test functions removed - only RFID-triggered testing is used now
   const testFaceRecognition = async (imageBlob) => {
-    console.log('Manual face recognition test disabled - use RFID detection instead');
-    return;
-
     setIsLoading(true);
     setError(null);
 
     try {
       const formData = new FormData();
       formData.append('image', imageBlob, 'capture.jpg');
+      
+      // UPDATED: Use new face-first verification endpoint for faster scanning
+      // ID is now optional - face recognition happens first!
+      if (selectedUserId) {
       formData.append('id_no', selectedUserId);
+      }
 
-      const response = await fetch('http://localhost:8000/verify', {
+      const response = await fetch('http://localhost:8000/verify_face_first', {
         method: 'POST',
         body: formData,
       });
 
       const result = await response.json();
-      setTestResult(result);
       
-      // Refresh stats for both successful and failed tests
-      if (result.status === 'SUCCESS' || result.status === 'MISMATCH' || result.status === 'FAIL_NO_FACE' || result.status === 'FAIL_ID_NOT_FOUND') {
+      // IMPORTANT: Store result but DON'T show it yet - wait for ID scan!
+      // Update camera status based on result, but don't set testResult
+      if (result.status === 'SUCCESS' || result.user) {
+        const userName = result.user ? result.user.full_name : 'User';
+        updateCameraStatus(`✅ Face recognized: ${userName} - Now tap your ID card!`, true);
+        
+        // Store the face recognition result temporarily (not in testResult yet)
+        setRfidUser(null); // Clear any old RFID data
+        // We'll store this in a temp variable or state
+        window.faceRecognitionResult = result; // Temporary storage
+        
+        // Set face scanned indicator
+        setFaceScanned(true);
+        setScannedUserName(userName);
+      } else if (result.status === 'FAIL_NO_FACE') {
+        updateCameraStatus('❌ No face detected - Please show your face', false);
+        // Start new cycle automatically for failed face detection
+        setTimeout(() => {
+          updateCameraStatus('📸 Ready - Show your face to the camera');
+          if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
+            const video = cameraWindowRef.current.document.getElementById('cameraVideo');
+            if (video) {
+              startContinuousFaceRecognition(video);
+            }
+          }
+        }, 3000);
+      } else if (result.status === 'FAIL_FACE_NOT_RECOGNIZED') {
+        updateCameraStatus('❌ Face not recognized - Please try again', false);
+        // Start new cycle automatically for failed face recognition
+        setTimeout(() => {
+          updateCameraStatus('📸 Ready - Show your face to the camera');
+          if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
+            const video = cameraWindowRef.current.document.getElementById('cameraVideo');
+            if (video) {
+              startContinuousFaceRecognition(video);
+            }
+          }
+        }, 3000);
+      } else if (result.status === 'FAIL_SPOOFING_DETECTED') {
+        updateCameraStatus('❌ Photo/fake face detected - Use real face', false);
+        // Start new cycle automatically for spoofing detection
+        setTimeout(() => {
+          updateCameraStatus('📸 Ready - Show your face to the camera');
+          if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
+            const video = cameraWindowRef.current.document.getElementById('cameraVideo');
+            if (video) {
+              startContinuousFaceRecognition(video);
+            }
+          }
+        }, 3000);
+      } else {
+        updateCameraStatus('⚠️ Unknown status - Please try again', false);
+      }
+      
+      // Refresh stats only for failed tests (successful ones will be refreshed after ID scan)
+      if (result.status === 'FAIL_NO_FACE' || result.status === 'FAIL_FACE_NOT_RECOGNIZED' || result.status === 'FAIL_SPOOFING_DETECTED') {
         fetchCurrentStats();
       }
       
-      // Clear test result after 5 seconds
-      setTimeout(() => {
-        setTestResult(null);
-      }, 5000);
+      // Don't set testResult here - it will be set after ID scan confirmation
     } catch (err) {
       setError('Error testing face recognition');
+      updateCameraStatus('❌ Error processing face - Please try again', false);
       console.error('Recognition error:', err);
     } finally {
       setIsLoading(false);
@@ -855,9 +1106,30 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const formatTestResultForRecognitionResult = () => {
     if (!testResult) return null;
 
-    // Handle RFID results (already formatted by formatRFIDTestResult)
-    if (testResult.isRFIDMode) {
-      return testResult;
+    // Handle RFID results - format them properly
+    if (testResult.isRFIDMode && testResult.status === 'SUCCESS') {
+      return {
+        full_name: testResult.user.full_name,
+        id_no: testResult.user.id_no,
+        department: testResult.user.department,
+        image_path: testResult.user.image_path,
+        status: testResult.attendance ? testResult.attendance.action : 'TIME IN',
+        log_time: testResult.attendance ? testResult.attendance.time : new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}),
+        id_verified: testResult.id_verified
+      };
+    }
+
+    // Handle RFID mismatch results - show ID card user information
+    if (testResult.isRFIDMode && testResult.status === 'MISMATCH_WARNING') {
+      return {
+        full_name: testResult.user ? testResult.user.full_name : 'XXXXXXXXXX',
+        id_no: testResult.user ? testResult.user.id_no : 'XXXXXXXXXX',
+        department: testResult.user ? testResult.user.department : 'FACE/ID MISMATCH',
+        image_path: testResult.user ? testResult.user.image_path : '/static/images/placeholder.jpg',
+        status: 'FAILED',
+        failure_reason: 'FACE/ID MISMATCH',
+        log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
+      };
     }
 
     switch (testResult.status) {
@@ -868,7 +1140,19 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           department: testResult.user.department,
           image_path: testResult.user.image_path,
           status: testResult.attendance.action,
-          log_time: testResult.attendance.time
+          log_time: testResult.attendance.time,
+          id_verified: testResult.id_verified
+        };
+      case 'MISMATCH_WARNING':
+        // New status from face-first verification
+        return {
+          full_name: testResult.recognized_user ? testResult.recognized_user.full_name : 'XXXXXXXXXX',
+          id_no: testResult.recognized_user ? testResult.recognized_user.id_no : 'XXXXXXXXXX',
+          department: testResult.recognized_user ? testResult.recognized_user.department : 'FACE/ID MISMATCH',
+          image_path: testResult.recognized_user ? testResult.recognized_user.image_path : '/static/images/placeholder.jpg',
+          status: 'FAILED',
+          failure_reason: 'FACE/ID MISMATCH',
+          log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'MISMATCH':
         return {
@@ -878,6 +1162,17 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           image_path: testResult.scanned_user ? testResult.scanned_user.image_path : '/static/images/placeholder.jpg',
           status: 'FAILED',
           failure_reason: 'FACE MISMATCH',
+          log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
+        };
+      case 'FAIL_FACE_NOT_RECOGNIZED':
+        // New status from face-first verification
+        return {
+          full_name: 'XXXXXXXXXX',
+          id_no: 'XXXXXXXXXX',
+          department: 'FACE NOT RECOGNIZED',
+          image_path: '/static/images/placeholder.jpg',
+          status: 'FAILED',
+          failure_reason: 'FACE NOT RECOGNIZED',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'FAIL_NO_FACE':
@@ -1039,6 +1334,11 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
 
       <div className="result-section">
         <div className="result-area">
+          {faceScanned && !testResult && (
+            <div className="face-scan-indicator">
+              ✓ Face scanned: {scannedUserName} - Waiting for ID...
+            </div>
+          )}
           {testResult ? (
             <RecognitionResult recognition={formatTestResultForRecognitionResult()} />
           ) : recognition ? (
