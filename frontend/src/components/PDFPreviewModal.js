@@ -72,7 +72,7 @@ function PDFPreviewModal({ isOpen, onClose, pdfBlob, filename }) {
           ) : (
             <div className="pdf-container">
               <iframe
-                src={pdfUrl}
+                src={`${pdfUrl}#toolbar=0&navpanes=0&scrollbar=0&page=1&view=FitH`}
                 title="PDF Preview"
                 className="pdf-iframe"
                 type="application/pdf"

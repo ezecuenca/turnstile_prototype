@@ -103,6 +103,17 @@
   background: #f8fafc;
 }
 
+/* Hide browser PDF toolbar and page numbers */
+.pdf-iframe::-webkit-scrollbar {
+  display: none;
+}
+
+/* Additional CSS to hide PDF viewer controls */
+.pdf-iframe {
+  -webkit-transform: scale(1);
+  -webkit-transform-origin: 0 0;
+}
+
 .pdf-preview-modal-footer {
   display: flex;
   justify-content: flex-end;

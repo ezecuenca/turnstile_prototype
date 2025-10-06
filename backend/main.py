@@ -20,7 +20,7 @@ import csv
 import os
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter, A4
-from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage
+from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image as RLImage, PageBreak
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import inch
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
@@ -123,13 +123,25 @@ def run_scheduler():
 scheduler_thread = threading.Thread(target=run_scheduler, daemon=True)
 scheduler_thread.start()
 
+# --- Helper function to get failure type ID ---
+def get_failure_type_id(db: Session, failure_type_name: str):
+    """Get failure type ID by name, create if doesn't exist"""
+    failure_type = db.query(models.FailureType).filter(models.FailureType.name == failure_type_name).first()
+    if not failure_type:
+        # Create new failure type if it doesn't exist
+        failure_type = models.FailureType(name=failure_type_name)
+        db.add(failure_type)
+        db.commit()
+    return failure_type.id
+
 # --- Helper function to log failed scans ---
 def log_failed_scan(db: Session, scanned_id: str, failure_type: str, failure_reason: str, image_path: str = None):
     """Log a failed scan attempt to the database"""
     try:
+        failure_type_id = get_failure_type_id(db, failure_type)
         failed_scan = models.FailedScan(
             scanned_id=scanned_id,
-            failure_type=failure_type,
+            failure_type_id=failure_type_id,
             failure_reason=failure_reason,
             image_path=image_path
         )
@@ -222,7 +234,7 @@ async def connection_test():
 async def get_users(db: Session = Depends(get_db)):
     """Get all users from database for Raspberry Pi ID selection"""
     try:
-        users = db.query(models.User).all()
+        users = db.query(models.User).join(models.Department, models.User.department_id == models.Department.id, isouter=True).all()
         user_list = []
         
         for user in users:
@@ -230,7 +242,7 @@ async def get_users(db: Session = Depends(get_db)):
                 "id_no": user.id_no,
                 "full_name": user.full_name,
                 "role": user.role.value if user.role else "unknown",
-                "department": user.department,
+                "department": user.department.name if user.department else "Unknown",
                 "folder_name": user.folder_name,
                 "image_path": user.image_path
             }
@@ -247,7 +259,7 @@ async def get_users(db: Session = Depends(get_db)):
 async def get_users_with_json_images(db: Session = Depends(get_db)):
     """Get all users with images in JSON format (Base64 encoded)"""
     try:
-        users = db.query(models.User).all()
+        users = db.query(models.User).join(models.Department, models.User.department_id == models.Department.id, isouter=True).all()
         user_list = []
         
         for user in users:
@@ -263,7 +275,7 @@ async def get_users_with_json_images(db: Session = Depends(get_db)):
                 "id_no": user.id_no,
                 "full_name": user.full_name,
                 "role": user.role.value if user.role else "unknown",
-                "department": user.department,
+                "department": user.department.name if user.department else "Unknown",
                 "folder_name": user.folder_name,
                 "image_path": user.image_path,
                 "image_json": image_json  # New JSON image data
@@ -379,7 +391,7 @@ async def get_all_time_stats(db: Session = Depends(get_db)):
 async def get_failed_scans(date: str = None, limit: int = 50, db: Session = Depends(get_db)):
     """Get detailed failed scan information"""
     try:
-        query = db.query(models.FailedScan)
+        query = db.query(models.FailedScan).join(models.FailureType, models.FailedScan.failure_type_id == models.FailureType.id, isouter=True)
         
         if date:
             target_date = datetime.strptime(date, "%Y-%m-%d").date()
@@ -395,7 +407,7 @@ async def get_failed_scans(date: str = None, limit: int = 50, db: Session = Depe
             result.append({
                 "id": scan.id,
                 "scanned_id": scan.scanned_id,
-                "failure_type": scan.failure_type.value,
+                "failure_type": scan.failure_type_rel.name if scan.failure_type_rel else "Unknown",
                 "failure_reason": scan.failure_reason,
                 "image_path": scan.image_path,
                 "timestamp": scan.timestamp.isoformat()
@@ -464,7 +476,7 @@ def export_logs_as_pdf(db: Session = Depends(get_db)):
                     log.user.full_name,
                     log.user.id_no,
                     log.user.role.value.title(),
-                    log.user.department,
+                    log.user.department.name if log.user.department else "Unknown",
                     log.log_date.strftime("%Y-%m-%d"),
                     log.time_in.strftime("%I:%M:%S %p"),
                     log.time_out.strftime("%I:%M:%S %p") if log.time_out else "N/A"
@@ -489,11 +501,14 @@ def export_logs_as_pdf(db: Session = Depends(get_db)):
         attendance_summary = Paragraph(f"<b>Total Attendance Records:</b> {len(logs)}", styles['Normal'])
         elements.extend([attendance_summary, Spacer(1, 0.1*inch), attendance_table])
     
+    # Add page break before failed scans section
+    elements.append(PageBreak())
+    
     # FAILED SCANS SECTION
     failed_title = Paragraph("FAILED SCANS", section_style)
     elements.append(failed_title)
     
-    failed_scans = db.query(models.FailedScan).order_by(models.FailedScan.timestamp.desc()).all()
+    failed_scans = db.query(models.FailedScan).join(models.FailureType, models.FailedScan.failure_type_id == models.FailureType.id, isouter=True).order_by(models.FailedScan.timestamp.desc()).all()
     
     if not failed_scans:
         no_failed = Paragraph("<b>No failed scan records found.</b>", styles['Normal'])
@@ -506,7 +521,7 @@ def export_logs_as_pdf(db: Session = Depends(get_db)):
             failed_data.append([
                 str(scan.id),
                 scan.scanned_id or "N/A",
-                scan.failure_type.value.replace('_', ' ').title(),
+                scan.failure_type_rel.name if scan.failure_type_rel else "Unknown",
                 scan.failure_reason or "N/A",
                 scan.timestamp.strftime("%Y-%m-%d %I:%M:%S %p")
             ])
@@ -580,7 +595,7 @@ def export_attendance_logs_pdf(db: Session = Depends(get_db)):
                     log.user.full_name,
                     log.user.id_no,
                     log.user.role.value.title(),
-                    log.user.department,
+                    log.user.department.name if log.user.department else "Unknown",
                     log.log_date.strftime("%Y-%m-%d"),
                     log.time_in.strftime("%I:%M:%S %p"),
                     log.time_out.strftime("%I:%M:%S %p") if log.time_out else "N/A"
@@ -641,7 +656,7 @@ def export_failed_scans_pdf(db: Session = Depends(get_db)):
                            styles['Normal'])
     
     # Get failed scans
-    failed_scans = db.query(models.FailedScan).order_by(models.FailedScan.timestamp.desc()).all()
+    failed_scans = db.query(models.FailedScan).join(models.FailureType, models.FailedScan.failure_type_id == models.FailureType.id, isouter=True).order_by(models.FailedScan.timestamp.desc()).all()
     
     if not failed_scans:
         no_data = Paragraph("<b>No failed scan records found.</b>", styles['Normal'])
@@ -654,7 +669,7 @@ def export_failed_scans_pdf(db: Session = Depends(get_db)):
             table_data.append([
                 str(scan.id),
                 scan.scanned_id or "N/A",
-                scan.failure_type.value.replace('_', ' ').title(),
+                scan.failure_type_rel.name if scan.failure_type_rel else "Unknown",
                 scan.failure_reason or "N/A",
                 scan.timestamp.strftime("%Y-%m-%d %I:%M:%S %p")
             ])
@@ -980,7 +995,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
                 "full_name": scanned_user.full_name,
                 "id_no": scanned_user.id_no,
                 "role": scanned_user.role.value,
-                "department": scanned_user.department,
+                "department": scanned_user.department.name if scanned_user.department else "Unknown",
                 "image_path": scanned_user.image_path,
                 "folder_name": scanned_user.folder_name
             }
@@ -1025,7 +1040,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
                 "full_name": recognized_user.full_name,
                 "id_no": recognized_user.id_no,
                 "role": recognized_user.role.value,
-                "department": recognized_user.department,
+                "department": recognized_user.department.name if recognized_user.department else "Unknown",
                 "image_path": recognized_user.image_path,
                 "folder_name": recognized_user.folder_name
             },
@@ -1044,7 +1059,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
                 "full_name": scanned_user.full_name,
                 "id_no": scanned_user.id_no,
                 "role": scanned_user.role.value,
-                "department": scanned_user.department,
+                "department": scanned_user.department.name if scanned_user.department else "Unknown",
                 "image_path": scanned_user.image_path,
                 "folder_name": scanned_user.folder_name
             }
@@ -1127,7 +1142,7 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
                 "full_name": scanned_user.full_name,
                 "id_no": scanned_user.id_no,
                 "role": scanned_user.role.value,
-                "department": scanned_user.department,
+                "department": scanned_user.department.name if scanned_user.department else "Unknown",
                 "image_path": scanned_user.image_path,
                 "image_json": user_image_json
             },
@@ -1143,7 +1158,7 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
                 "full_name": scanned_user.full_name,
                 "id_no": scanned_user.id_no,
                 "role": scanned_user.role.value,
-                "department": scanned_user.department,
+                "department": scanned_user.department.name if scanned_user.department else "Unknown",
                 "image_path": scanned_user.image_path,
                 "image_json": user_image_json
             },
@@ -1184,7 +1199,7 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
                 "full_name": recognized_user.full_name,
                 "id_no": recognized_user.id_no,
                 "role": recognized_user.role.value,
-                "department": recognized_user.department,
+                "department": recognized_user.department.name if recognized_user.department else "Unknown",
                 "image_path": recognized_user.image_path,
                 "image_path": scanned_user.image_path,
                 "image_json": user_image_json
@@ -1205,7 +1220,7 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
                 "full_name": scanned_user.full_name,
                 "id_no": scanned_user.id_no,
                 "role": scanned_user.role.value,
-                "department": scanned_user.department,
+                "department": scanned_user.department.name if scanned_user.department else "Unknown",
                 "image_path": scanned_user.image_path,
                 "image_json": user_image_json
             },
@@ -1295,7 +1310,7 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
                             open_log.time_out = current_time; db.commit(); status_message = "Time Out"; log_time = open_log.time_out.strftime("%I:%M:%S %p")
                         else:
                             new_log = models.AttendanceLog(user_id=user.id, time_in=current_time); db.add(new_log); db.commit(); status_message = "Time In"; log_time = new_log.time_in.strftime("%I:%M:%S %p")
-                        latest_scan_data = {"full_name": user.full_name, "id_no": user.id_no, "image_path": user.image_path, "role": user.role.value, "department": user.department, "status": status_message, "log_time": log_time}
+                        latest_scan_data = {"full_name": user.full_name, "id_no": user.id_no, "image_path": user.image_path, "role": user.role.value, "department": user.department.name if user.department else "Unknown", "status": status_message, "log_time": log_time}
             today = date.today()
             total_entries_today = db.query(models.AttendanceLog).filter(models.AttendanceLog.log_date == today).count()
             student_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == 'Student').count()
@@ -1475,7 +1490,7 @@ async def get_user_by_rfid(rfid_uid: str, db: Session = Depends(get_db)):
             "id_no": user.id_no,
             "full_name": user.full_name,
             "role": user.role.value,
-            "department": user.department,
+            "department": user.department.name if user.department else "Unknown",
             "folder_name": user.folder_name,
             "image_path": user.image_path,
             "rfid_uid": user.rfid_uid

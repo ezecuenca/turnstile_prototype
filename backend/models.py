@@ -28,10 +28,11 @@ class User(Base):  # <--- RENAMED from Person to User
     full_name = Column(String(100), nullable=False)
     id_no = Column(String(50), unique=True, nullable=False)
     role = Column(SQLAlchemyEnum(RoleEnum), nullable=False)
-    department = Column(String(100), nullable=False)
+    department_id = Column(Integer, ForeignKey("department.id"), nullable=True)
     image_path = Column(String(255), nullable=False)
     rfid_uid = Column(String(20), unique=True, nullable=True)  # RFID card UID
 
+    department = relationship("Department", backref="users")
     logs = relationship("AttendanceLog", back_populates="user")  # <--- CHANGED from "person" to "user"
 
 
@@ -59,7 +60,23 @@ class FailedScan(Base):
     
     id = Column(Integer, primary_key=True, index=True)
     scanned_id = Column(String(50), nullable=True)  # The ID that was scanned (if any)
-    failure_type = Column(SQLAlchemyEnum(FailureTypeEnum), nullable=False)
+    failure_type_id = Column(Integer, ForeignKey("failure_types.id"), nullable=False)
     failure_reason = Column(Text, nullable=True)  # Detailed reason for failure
     image_path = Column(String(255), nullable=True)  # Path to captured image (if any)
     timestamp = Column(DateTime, default=datetime.datetime.now, nullable=False)
+    
+    failure_type_rel = relationship("FailureType", backref="failed_scans")
+
+
+class Department(Base):
+    __tablename__ = 'department'
+    
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
+
+
+class FailureType(Base):
+    __tablename__ = 'failure_types'
+    
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(255), nullable=False)
