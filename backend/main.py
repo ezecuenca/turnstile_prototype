@@ -1101,6 +1101,21 @@ async def log_failed_scan_endpoint(
             "message": str(e)
         }
 
+async def broadcast_to_arduino(command: str):
+    """
+    Broadcast command to Arduino via WebSocket connections
+    Commands: SUCCESS, FAIL, OPEN_GATE, CLOSE_GATE
+    """
+    print(f"📡 Broadcasting to Arduino: {command}")
+    
+    for websocket in rfid_websocket_connections.copy():
+        try:
+            await websocket.send_text(command)
+            print(f"✅ Sent '{command}' to Arduino bridge")
+        except Exception as e:
+            print(f"❌ Error sending to Arduino: {e}")
+            rfid_websocket_connections.discard(websocket)
+
 @app.post("/verify_face_first")
 async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(None), db: Session = Depends(get_db)):
     """
@@ -1250,6 +1265,10 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
         if recognized_user.id_no != id_no:
             print(f"⚠️ ID Mismatch: Face says '{recognized_user.id_no}' but ID scan says '{id_no}'")
             log_failed_scan(db, id_no, "Face Mismatch", f"Face recognized as {recognized_user.full_name} but ID scanned as {id_no}")
+            
+            # Send FAIL command to Arduino (keep gate closed, red LED)
+            await broadcast_to_arduino("FAIL")
+            
             return {
                 "status": "MISMATCH_WARNING",
                 "message": "Face and ID don't match",
@@ -1307,6 +1326,11 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
             print(f"✅ {recognized_user.full_name} checked IN at {log_time}")
         
         print("✅ Final Result: SUCCESS - Face + ID Match!")
+        
+        # Send SUCCESS command to Arduino via WebSocket (open gate, green LED)
+        await broadcast_to_arduino("SUCCESS")
+        await broadcast_to_arduino("OPEN_GATE")
+        
         return {
             "status": "SUCCESS",
             "message": "Face and ID verified successfully",
