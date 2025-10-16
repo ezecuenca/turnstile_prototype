@@ -308,6 +308,47 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     setError(`RFID Scanner Error: ${error}`);
   };
 
+  const handleStopRFIDScanning = () => {
+    console.log('🛑 Stopping RFID scanner and closing camera...');
+    
+    // Close camera window
+    if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
+      cameraWindowRef.current.close();
+      cameraWindowRef.current = null;
+    }
+    
+    // Stop video stream
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+    }
+    
+    // Clear any timeouts
+    if (faceTimeoutRef.current) {
+      clearTimeout(faceTimeoutRef.current);
+      faceTimeoutRef.current = null;
+    }
+    
+    if (captureIntervalRef.current) {
+      clearInterval(captureIntervalRef.current);
+      captureIntervalRef.current = null;
+    }
+    
+    // Reset states
+    setIsCapturing(false);
+    setTestResult(null);
+    setRfidDetected(null);
+    setRfidUser(null);
+    setFaceScanned(false);
+    setScannedUserName('');
+    setError(null);
+    
+    // Clear stored face recognition result
+    window.faceRecognitionResult = null;
+    
+    console.log('✅ Camera closed and system reset - Ready to start again');
+  };
+
   const handleStartRFIDScanning = async () => {
     console.log('🎥 Opening camera for FACE-FIRST recognition...');
     console.log('📋 Flow: 1. Face Recognition → 2. RFID Confirmation');
@@ -1152,6 +1193,19 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
             startContinuousFaceRecognition(video);
           }
         }
+      } else if (result.status === 'FAIL_MULTIPLE_FACES') {
+        // Multiple faces detected - just show warning in camera status, no failed result card
+        updateCameraStatus('⚠️ Multiple faces detected - Only one person at a time please');
+        // Start new cycle after 2 seconds
+        setTimeout(() => {
+          updateCameraStatus('📸 Ready for next person...');
+          if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
+            const video = cameraWindowRef.current.document.getElementById('cameraVideo');
+            if (video) {
+              startContinuousFaceRecognition(video);
+            }
+          }
+        }, 2000);
       } else if (result.status === 'FAIL_FACE_NOT_RECOGNIZED') {
         updateCameraStatus('❌ Face not recognized - Not in database', false);
         
@@ -1283,40 +1337,40 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
       case 'FAIL_FACE_NOT_RECOGNIZED':
         // New status from face-first verification
         return {
-          full_name: 'XXXXXXXXXX',
-          id_no: 'XXXXXXXXXX',
-          department: 'FACE NOT RECOGNIZED',
-          image_path: '/static/images/placeholder.jpg',
+          full_name: 'UNREGISTERED',
+          id_no: 'NOT IN DATABASE',
+          department: 'ACCESS DENIED',
+          image_path: '/static/images/urioslogo.jpg',
           status: 'FAILED',
           failure_reason: 'Face Not Recognized',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'FAIL_NO_FACE':
         return {
-          full_name: 'XXXXXXXXXX',
-          id_no: 'XXXXXXXXXX',
-          department: 'NO FACE DETECTED',
-          image_path: '/static/images/placeholder.jpg',
+          full_name: 'NO FACE',
+          id_no: 'NOT DETECTED',
+          department: 'SHOW YOUR FACE',
+          image_path: '/static/images/urioslogo.jpg',
           status: 'FAILED',
           failure_reason: 'No Face Detected',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'FAIL_ID_NOT_FOUND':
         return {
-          full_name: 'XXXXXXXXXX',
-          id_no: 'XXXXXXXXXX',
-          department: 'ID NOT FOUND',
-          image_path: '/static/images/placeholder.jpg',
+          full_name: 'UNKNOWN ID',
+          id_no: 'NOT REGISTERED',
+          department: 'ACCESS DENIED',
+          image_path: '/static/images/urioslogo.jpg',
           status: 'FAILED',
           failure_reason: 'ID Not Found',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
       case 'FAIL_SPOOFING_DETECTED':
         return {
-          full_name: 'XXXXXXXXXX',
-          id_no: 'XXXXXXXXXX',
-          department: 'PHOTO DETECTED',
-          image_path: '/static/images/placeholder.jpg',
+          full_name: 'SPOOFING ATTEMPT',
+          id_no: 'FAKE FACE DETECTED',
+          department: 'ACCESS DENIED',
+          image_path: '/static/images/urioslogo.jpg',
           status: 'FAILED',
           failure_reason: 'Spoofing Detected',
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
@@ -1326,7 +1380,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           full_name: 'Unknown',
           id_no: 'Unknown',
           department: 'Unknown Status',
-          image_path: '/static/images/placeholder.jpg',
+          image_path: '/static/images/urioslogo.jpg',
           status: testResult.status,
           log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
         };
@@ -1410,6 +1464,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
               onRFIDDetected={handleRFIDDetected}
               onError={handleRFIDError}
               onStartScanning={handleStartRFIDScanning}
+              onStopScanning={handleStopRFIDScanning}
             />
             
             <button className="icon-btn" onClick={handleAuditRetention} title="View 30-Day Audit Retention">
@@ -1461,7 +1516,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
             <RecognitionResult recognition={recognition} />
           ) : (
             <div className="waiting-for-scan">
-              <p>Waiting for the next scan...</p>
+              <p>Waiting for the scan result...</p>
             </div>
           )}
         </div>

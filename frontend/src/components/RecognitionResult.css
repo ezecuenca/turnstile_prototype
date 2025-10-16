@@ -41,6 +41,13 @@
   display: block;
 }
 
+/* Special styling for university logo (failed scans with no person) */
+.student-box img.logo-placeholder {
+  object-fit: contain;
+  background-color: #f9fafb;
+  padding: 20px;
+}
+
 .student-box p {
   margin: 6px 0;
   padding: 0 20px;

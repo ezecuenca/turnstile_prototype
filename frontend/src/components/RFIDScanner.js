@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import './RFIDScanner.css';
 
-function RFIDScanner({ onRFIDDetected, onError, onStartScanning }) {
+function RFIDScanner({ onRFIDDetected, onError, onStartScanning, onStopScanning }) {
   const [isScanning, setIsScanning] = useState(false);
   const [lastCardUID, setLastCardUID] = useState(null);
   const [scanStatus, setScanStatus] = useState('Ready to scan');
@@ -84,8 +84,13 @@ function RFIDScanner({ onRFIDDetected, onError, onStartScanning }) {
       
       setIsScanning(false);
       setIsConnected(false);
-      setScanStatus('RFID scanner stopped');
+      setScanStatus('RFID scanner stopped - Click Start to scan again');
       setLastCardUID(null);
+      
+      // Notify parent component to close camera and reset
+      if (onStopScanning) {
+        onStopScanning();
+      }
     } catch (error) {
       console.error('Error stopping RFID scanner:', error);
     }

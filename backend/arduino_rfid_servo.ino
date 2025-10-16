@@ -1,29 +1,6 @@
 /*
  * Face Recognition Attendance System - Arduino Integration
  * Hardware: Arduino Uno + RC522 RFID + SG90 Servo
- * 
- * WIRING (Based on your existing setup):
- * RC522 RFID Module:
- *   SDA  -> Pin 10
- *   SCK  -> Pin 13
- *   MOSI -> Pin 11
- *   MISO -> Pin 12
- *   IRQ  -> Not connected
- *   GND  -> GND
- *   RST  -> Pin 8 (Changed to avoid conflict with servo)
- *   3.3V -> 3.3V
- * 
- * SG90 Servo:
- *   Orange/Yellow (Signal) -> Pin 9 (Your existing setup)
- *   Red (VCC)             -> 5V
- *   Brown (GND)           -> GND
- * 
- * LEDs (FIXED - Moved to avoid RFID conflicts):
- *   Red LED   -> Pin 4 (Closed/Fail indicator) - CHANGED FROM PIN 11!
- *   Green LED -> Pin 5 (Open/Success indicator) - CHANGED FROM PIN 12!
- * 
- * Button (Optional - for manual testing):
- *   Button -> Pin 7 (with internal pull-up)
  */
 
 #include <SPI.h>

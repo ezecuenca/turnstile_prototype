@@ -925,7 +925,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
             if not is_live:
                 print(f"🚫 SPOOFING DETECTED: {liveness_reason}")
                 # Log failed scan due to spoofing
-                log_failed_scan(db, id_no, "spoofing_detected", f"Photo/fake face detected - {liveness_reason}")
+                log_failed_scan(db, id_no, "Spoofing Detected", f"Photo/fake face detected - {liveness_reason}")
                 
                 return {
                     "status": "FAIL_SPOOFING_DETECTED",
@@ -970,7 +970,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
     scanned_user = db.query(models.User).filter(models.User.id_no == id_no).first()
     if not scanned_user:
         print("❌ Final Result: FAIL (Scanned ID does not exist in database)")
-        log_failed_scan(db, id_no, "id_not_found", f"Scanned ID '{id_no}' does not exist in database")
+        log_failed_scan(db, id_no, "ID Not Found", f"Scanned ID '{id_no}' does not exist in database")
         return {"status": "FAIL_ID_NOT_FOUND"}
     
     # Check if YOLOv8 detected any faces at all
@@ -988,7 +988,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
     
     if not recognized_user:
         print("❌ Final Result: MISMATCH (ID and face do not match)")
-        log_failed_scan(db, id_no, "face_mismatch", f"Face mismatch - ID used ({id_no})")
+        log_failed_scan(db, id_no, "Face Mismatch", f"Face mismatch - ID used ({id_no})")
         return {
             "status": "MISMATCH",
             "scanned_user": {
@@ -1065,7 +1065,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
         }
     else:
         print(f"❌ Final Result: MISMATCH (Scanned ID '{scanned_user.full_name}' but face is '{recognized_user.full_name}')")
-        log_failed_scan(db, id_no, "face_mismatch", f"Face mismatch - ID used ({id_no})")
+        log_failed_scan(db, id_no, "Face Mismatch", f"Face mismatch - ID used ({id_no})")
         return {
             "status": "MISMATCH",
             "scanned_user": {
@@ -1170,6 +1170,14 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
             detections = results[0].boxes.data.tolist()
             print(f"YOLOv8 detected {len(detections)} faces")
             
+            # REJECT if multiple faces detected - only allow ONE person at a time
+            if len(detections) > 1:
+                print(f"❌ Multiple faces detected ({len(detections)}). Only one person should be in frame.")
+                return {
+                    "status": "FAIL_MULTIPLE_FACES",
+                    "message": "Multiple faces detected - Only one person at a time please"
+                }
+            
             detection = detections[0]  # Take first detection
             x1, y1, x2, y2, confidence, _ = detection
             print(f"Face detection box: ({x1:.1f}, {y1:.1f}, {x2:.1f}, {y2:.1f}), confidence: {confidence:.3f}")
@@ -1248,7 +1256,7 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
         print(f"❌ Error during face recognition: {e}")
         import traceback
         traceback.print_exc()
-        log_failed_scan(db, id_no or "UNKNOWN", "System Error", f"Face recognition error: {str(e)}")
+        # Don't log system errors as failed scans - it's not the user's fault
         return {"status": "FAIL_SYSTEM_ERROR", "message": "Face recognition system error"}
     
     # If no face was recognized
@@ -1413,7 +1421,7 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
     scanned_user = db.query(models.User).filter(models.User.id_no == id_no).first()
     
     if not scanned_user:
-        log_failed_scan(db, id_no, "id_not_found", f"Scanned ID '{id_no}' does not exist in database")
+        log_failed_scan(db, id_no, "ID Not Found", f"Scanned ID '{id_no}' does not exist in database")
         return {
             "status": "FAIL_ID_NOT_FOUND",
             "captured_image": captured_image_json,
@@ -1451,7 +1459,7 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
         }
     
     if not recognized_user:
-        log_failed_scan(db, id_no, "face_mismatch", f"Face mismatch - ID used ({id_no})")
+        log_failed_scan(db, id_no, "Face Mismatch", f"Face mismatch - ID used ({id_no})")
         return {
             "status": "MISMATCH",
             "captured_image": captured_image_json,
@@ -1528,7 +1536,7 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
             "timestamp": datetime.now().isoformat()
         }
     else:
-        log_failed_scan(db, id_no, "face_mismatch", f"Face mismatch - ID used ({id_no})")
+        log_failed_scan(db, id_no, "Face Mismatch", f"Face mismatch - ID used ({id_no})")
         return {
             "status": "MISMATCH",
             "captured_image": captured_image_json,
@@ -1604,7 +1612,7 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
                 if not is_live:
                     print(f"🚫 SPOOFING DETECTED: {liveness_reason}")
                     # Log failed scan due to spoofing
-                    log_failed_scan(db, "UNKNOWN", "spoofing_detected", f"Photo/fake face detected - {liveness_reason}")
+                    log_failed_scan(db, "UNKNOWN", "Spoofing Detected", f"Photo/fake face detected - {liveness_reason}")
                     continue  # Skip this detection
                 
                 face_image = frame_pil.crop((int(x1), int(y1), int(x2), int(y2)))

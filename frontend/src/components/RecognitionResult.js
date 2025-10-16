@@ -12,6 +12,9 @@ function RecognitionResult({ recognition }) {
                     recognition.status === 'TIME OUT' || 
                     recognition.status === 'ALREADY COMPLETED';
   const isFailed = recognition.status === 'FAILED';
+  
+  // Check if the image is the university logo (for failed scans with no person)
+  const isLogoImage = recognition.image_path && recognition.image_path.includes('urioslogo.jpg');
 
   return (
     <>
@@ -19,7 +22,11 @@ function RecognitionResult({ recognition }) {
         {isSuccess ? 'SUCCESSFUL' : 'ACCESS DENIED'}
       </div>
       <div className="student-box">
-        <img src={`http://localhost:8000${recognition.image_path}`} alt="Student Photo" />
+        <img 
+          src={`http://localhost:8000${recognition.image_path}`} 
+          alt="Student Photo"
+          className={isLogoImage ? 'logo-placeholder' : ''}
+        />
         <p className="name">{recognition.full_name}</p>
         <p className="department">{recognition.department}</p>
         <p className="id-no">ID No: {recognition.id_no}</p>
