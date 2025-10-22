@@ -17,7 +17,12 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const [testResult, setTestResult] = useState(null);
   const [error, setError] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [localStats, setLocalStats] = useState(stats);
+  const [localStats, setLocalStats] = useState(stats || {
+    total_entries: 0,
+    students_entered: 0,
+    staff_entered: 0,
+    failed_scans: 0
+  });
   const [isRefreshing, setIsRefreshing] = useState(false);
   
   // RFID Integration States
@@ -48,6 +53,248 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const faceTimeoutRef = useRef(null);
   const lastFaceTimeRef = useRef(Date.now());
 
+  // Add after hooks but before return in AnalyticsDashboard()
+  const [registerModalOpen, setRegisterModalOpen] = useState(false);
+  const [registerForm, setRegisterForm] = useState({
+    full_name: '',
+    id_no: '',
+    department: '',
+    role: 'student',
+    rfid_uid: '',
+    image: null,
+  });
+  const [imagePreview, setImagePreview] = useState(null);
+  const [imageFile, setImageFile] = useState(null);
+  const [rfidRegisterListening, setRfidRegisterListening] = useState(false);
+  const [registerError, setRegisterError] = useState('');
+  const [departments, setDepartments] = useState([]);
+  const registerRfidWsRef = useRef(null);
+
+  // Debug: Log departments when they change
+  useEffect(() => {
+    console.log('Departments state updated:', departments);
+  }, [departments]);
+
+  // Debug: Log localStats when they change
+  useEffect(() => {
+    console.log('📊 LocalStats updated:', localStats);
+  }, [localStats]);
+
+  const openRegisterModal = async () => {
+    // Generate 11-digit ID number
+    const generatedId = Math.floor(10000000000 + Math.random() * 90000000000).toString();
+    setRegisterForm(prev => ({ ...prev, id_no: generatedId }));
+    
+    // Fetch departments from database
+    try {
+      console.log('Fetching departments...');
+      const response = await fetch('http://localhost:8000/get_departments');
+      console.log('Response status:', response.status);
+      
+      if (!response.ok) {
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+      
+      const data = await response.json();
+      console.log('Departments data:', data);
+      
+      if (data.success && data.departments) {
+        setDepartments(data.departments);
+        console.log('Departments set:', data.departments);
+      } else {
+        console.error('API returned success: false or no departments', data);
+        // Fallback: set some default departments
+        setDepartments([
+          {id: 1, name: 'Computer Science Program'},
+          {id: 2, name: 'Accountancy Program'},
+          {id: 3, name: 'Information Technology'}
+        ]);
+      }
+    } catch (error) {
+      console.error('Error fetching departments:', error);
+      // Fallback: set some default departments
+      setDepartments([
+        {id: 1, name: 'Computer Science Program'},
+        {id: 2, name: 'Accountancy Program'},
+        {id: 3, name: 'Information Technology'}
+      ]);
+    }
+    
+    setRegisterModalOpen(true);
+  };
+  const closeRegisterModal = () => {
+    setRegisterModalOpen(false);
+    setRegisterForm({ full_name: '', id_no: '', department: '', role: 'student', rfid_uid: '', image: null });
+    setImagePreview(null);
+    setImageFile(null);
+    setRegisterError('');
+    setRfidRegisterListening(false);
+    if (registerRfidWsRef.current) {
+      registerRfidWsRef.current.close();
+      registerRfidWsRef.current = null;
+    }
+  };
+
+  const handleStartRFIDRegistration = async () => {
+    setRegisterError('');
+    setRfidRegisterListening(true);
+    
+    // First, ensure RFID scanner is started
+    try {
+      console.log('🔄 Starting RFID scanner for registration...');
+      const response = await fetch('http://localhost:8000/rfid/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      });
+      
+      if (!response.ok) {
+        console.log('⚠️ RFID scanner might already be running (this is OK)');
+      } else {
+        console.log('✅ RFID scanner started for registration');
+      }
+    } catch (err) {
+      console.error('Error starting RFID scanner:', err);
+    }
+    
+    // Open a *temp* WebSocket to listen for next RFID card tap
+    if (registerRfidWsRef.current) registerRfidWsRef.current.close();
+    const ws = new window.WebSocket('ws://localhost:8000/ws');
+    registerRfidWsRef.current = ws;
+    
+    ws.onopen = () => {
+      console.log('🔗 Registration RFID WebSocket connected');
+      setRegisterError('✅ Ready to scan - Please tap your RFID card now...');
+    };
+    
+    ws.onmessage = async (event) => {
+      const message = event.data;
+      console.log('📨 Registration WebSocket received:', message);
+      
+      // Ignore ping/pong and other messages
+      if (message === 'ping' || message === 'pong' || !message.startsWith('RFID_DETECTED:')) {
+        return;
+      }
+      
+      if (message.startsWith('RFID_DETECTED:')) {
+        const uid = message.split(':')[1];
+        console.log('🆔 RFID Card detected for registration:', uid);
+        
+        // Check if this RFID is already assigned to another user
+        try {
+          const response = await fetch(`http://localhost:8000/users/by-rfid/${uid}`);
+          const data = await response.json();
+          
+          if (data.success && data.user) {
+            // RFID card is already assigned!
+            console.log('⚠️ RFID already assigned to:', data.user.full_name);
+            setRegisterError('This RFID card is already assigned. Please use a different card.');
+            setRfidRegisterListening(false);
+            ws.close();
+            registerRfidWsRef.current = null;
+            return;
+          }
+        } catch (err) {
+          console.error('Error checking RFID:', err);
+        }
+        
+        // RFID is available - assign it
+        console.log('✅ RFID card is available, assigning to registration form');
+        setRegisterForm((f) => ({ ...f, rfid_uid: uid }));
+        setRfidRegisterListening(false);
+        setRegisterError('');
+        ws.close();
+        registerRfidWsRef.current = null;
+      }
+    };
+    
+    ws.onerror = (err) => {
+      console.error('❌ Registration RFID WebSocket error:', err);
+      setRegisterError('Cannot connect to backend for RFID. Please ensure the backend is running.');
+      setRfidRegisterListening(false);
+      ws.close();
+      registerRfidWsRef.current = null;
+    };
+    
+    ws.onclose = () => {
+      console.log('🔌 Registration RFID WebSocket closed');
+      if (rfidRegisterListening) {
+        setRfidRegisterListening(false);
+      }
+    };
+  };
+
+  const handleRegisterInput = (e) => {
+    const { name, value } = e.target;
+    setRegisterForm(form => ({ ...form, [name]: value }));
+  };
+
+  const handleImageUpload = (e) => {
+    const file = e.target.files[0];
+    if (file) {
+      setImageFile(file);
+      setRegisterForm(form => ({ ...form, image: file }));
+      const reader = new FileReader();
+      reader.onload = (e) => setImagePreview(e.target.result);
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const removeImage = () => {
+    setImageFile(null);
+    setImagePreview(null);
+    setRegisterForm(form => ({ ...form, image: null }));
+  };
+
+  const submitRegisterForm = async (e) => {
+    e.preventDefault();
+    setRegisterError('');
+    // Simple validation
+    if (!registerForm.full_name || !registerForm.id_no || !registerForm.department || !registerForm.role || !registerForm.rfid_uid) {
+      setRegisterError('All fields and RFID must be entered.');
+      return;
+    }
+    if (!registerForm.image) {
+      setRegisterError('Please upload a photo of the user.');
+      return;
+    }
+    try {
+      const formData = new FormData();
+      formData.append('full_name', registerForm.full_name);
+      formData.append('id_no', registerForm.id_no);
+      formData.append('department', registerForm.department);
+      formData.append('role', registerForm.role);
+      formData.append('rfid_uid', registerForm.rfid_uid);
+      formData.append('image', registerForm.image);
+
+      const res = await fetch('http://localhost:8000/register_user', {
+        method: 'POST',
+        body: formData,
+      });
+      const responseData = await res.json();
+      
+      if (!res.ok || !responseData.success) {
+        // Show specific error message from backend
+        const errorMsg = responseData.error || 'Registration failed.';
+        if (errorMsg.includes('RFID UID already assigned')) {
+          setRegisterError('This RFID card is already assigned. Please use a different card.');
+        } else if (errorMsg.includes('Duplicate ID number')) {
+          setRegisterError('This ID number is already registered in the system.');
+        } else {
+          setRegisterError(errorMsg);
+        }
+        return;
+      }
+      
+      // Success!
+      alert('✅ User registered successfully!');
+      closeRegisterModal();
+      fetchUsers();
+      fetchCurrentStats(); // Ensure the new user counts show up
+    } catch (e) {
+      setRegisterError('Error: ' + e.message);
+    }
+  };
+
   // Fetch available users from the database
   useEffect(() => {
     fetchUsers();
@@ -63,66 +310,134 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
 
   // Update local stats when props change
   useEffect(() => {
-    setLocalStats(stats);
+    console.log('Stats prop updated:', stats);
+    if (stats) {
+      setLocalStats(stats);
+    }
   }, [stats]);
 
   const fetchUsers = async () => {
     try {
-      const response = await fetch('http://localhost:8000/get_users');
+      // Add timeout to prevent hanging
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000); // 5 second timeout
+      
+      const response = await fetch('http://localhost:8000/get_users', {
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+      
       if (response.ok) {
         const userData = await response.json();
         setUsers(userData);
+        // Clear any previous errors
+        if (error && error.includes('fetch users')) {
+          setError(null);
+        }
       } else {
-        setError('Failed to fetch users from database');
+        console.error('Failed to fetch users:', response.status);
+        setError(`Failed to fetch users from database (HTTP ${response.status})`);
+        setTimeout(() => setError(null), 5000);
       }
     } catch (err) {
-      setError('Error connecting to server');
-      console.error('Error fetching users:', err);
+      if (err.name === 'AbortError') {
+        console.error('User fetch timed out');
+        setError('Connection timeout - Cannot reach server');
+      } else {
+        console.error('Error fetching users:', err);
+        setError('Error connecting to server - Please ensure backend is running');
+      }
+      setTimeout(() => setError(null), 5000); // Clear error after 5 seconds
     }
   };
 
   const fetchCurrentStats = async () => {
     setIsRefreshing(true);
     try {
-      // First try today's stats
-      const today = new Date().toISOString().split('T')[0];
-      let response = await fetch(`http://localhost:8000/get_attendance_stats?date=${today}`);
+      // Get today's date in LOCAL timezone (not UTC)
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = String(now.getMonth() + 1).padStart(2, '0');
+      const day = String(now.getDate()).padStart(2, '0');
+      const today = `${year}-${month}-${day}`;
       
-      if (response.ok) {
-        const todayStats = await response.json();
+      console.log('Fetching stats for date:', today, '(Local timezone)');
+      
+      // Add timeout to prevent hanging requests
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+      
+      try {
+        let response = await fetch(`http://localhost:8000/get_attendance_stats?date=${today}`, {
+          signal: controller.signal
+        });
+        clearTimeout(timeoutId);
         
-        // If today has no data, try to get the most recent date with data
-        if (todayStats.total_entries === 0) {
-          console.log('No data for today, checking for recent data...');
-          // Try the last few days to find data
-          for (let daysBack = 1; daysBack <= 7; daysBack++) {
-            const checkDate = new Date();
-            checkDate.setDate(checkDate.getDate() - daysBack);
-            const dateStr = checkDate.toISOString().split('T')[0];
+        if (response.ok) {
+          const todayStats = await response.json();
+          
+          // If today has no data, try to get the most recent date with data
+          if (todayStats.total_entries === 0) {
+            console.log('No data for today, checking for recent data...');
+            // Try the last few days to find data
+            for (let daysBack = 1; daysBack <= 7; daysBack++) {
+              const checkDate = new Date();
+              checkDate.setDate(checkDate.getDate() - daysBack);
+              const year = checkDate.getFullYear();
+              const month = String(checkDate.getMonth() + 1).padStart(2, '0');
+              const day = String(checkDate.getDate()).padStart(2, '0');
+              const dateStr = `${year}-${month}-${day}`;
             
-            response = await fetch(`http://localhost:8000/get_attendance_stats?date=${dateStr}`);
-            if (response.ok) {
-              const recentStats = await response.json();
-              if (recentStats.total_entries > 0) {
-                console.log(`Found data for ${dateStr}:`, recentStats);
-                setLocalStats(recentStats);
-                if (onStatsUpdate) {
-                  onStatsUpdate(recentStats);
+              response = await fetch(`http://localhost:8000/get_attendance_stats?date=${dateStr}`);
+              if (response.ok) {
+                const recentStats = await response.json();
+                if (recentStats.total_entries > 0) {
+                  console.log(`Found data for ${dateStr}:`, recentStats);
+                  setLocalStats(recentStats);
+                  if (onStatsUpdate) {
+                    onStatsUpdate(recentStats);
+                  }
+                  return;
                 }
-                return;
               }
             }
           }
+          
+          // Use today's stats (even if zero)
+          console.log('Setting today\'s stats:', todayStats);
+          setLocalStats(todayStats);
+          if (onStatsUpdate) {
+            onStatsUpdate(todayStats);
+          }
+        } else {
+          console.error('Server returned error:', response.status, response.statusText);
+          // Don't show error to user if we have cached stats
+          if (!localStats || localStats.total_entries === undefined) {
+            setError(`Server error: Unable to fetch stats (HTTP ${response.status})`);
+            setTimeout(() => setError(null), 5000); // Clear error after 5 seconds
+          }
         }
-        
-        // Use today's stats (even if zero)
-        setLocalStats(todayStats);
-        if (onStatsUpdate) {
-          onStatsUpdate(todayStats);
+      } catch (fetchError) {
+        clearTimeout(timeoutId);
+        if (fetchError.name === 'AbortError') {
+          console.error('Stats fetch timed out after 10 seconds');
+          setError('Connection timeout - Please check if backend server is running');
+          setTimeout(() => setError(null), 5000);
+        } else {
+          throw fetchError; // Re-throw to outer catch
         }
       }
     } catch (err) {
       console.error('Error fetching stats:', err);
+      // Only show error if we don't have any stats yet
+      if (!localStats || localStats.total_entries === undefined) {
+        if (err.message.includes('fetch')) {
+          setError('Cannot connect to server - Please ensure backend is running on http://localhost:8000');
+        } else {
+          setError('Error loading statistics - Will retry automatically');
+        }
+        setTimeout(() => setError(null), 5000); // Clear error after 5 seconds
+      }
     } finally {
       setIsRefreshing(false);
     }
@@ -1460,6 +1775,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         <div className="analytics-header-top">
           <h1>ANALYTICS</h1>
           <div className="actions">
+            <button className="icon-btn" onClick={openRegisterModal} title="Register New User"><i className="fas fa-user-plus"></i></button>
             <RFIDScanner 
               onRFIDDetected={handleRFIDDetected}
               onError={handleRFIDError}
@@ -1492,15 +1808,35 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
 
 
       <div className="stat-cards">
-        <StatCard icon="fa-clipboard-list" title="TOTAL ENTRIES" value={localStats.total_entries ?? 0} type="total" />
+        <StatCard 
+          icon="fa-clipboard-list" 
+          title="TOTAL ENTRIES" 
+          value={localStats?.total_entries ?? 0} 
+          type="total" 
+        />
 
         {/* CORRECTED: Now uses localStats.students_entered */}
-        <StatCard icon="fa-user-graduate" title="TOTAL STUDENTS ENTERED" value={localStats.students_entered ?? 0} type="students" />
+        <StatCard 
+          icon="fa-user-graduate" 
+          title="TOTAL STUDENTS ENTERED" 
+          value={localStats?.students_entered ?? 0} 
+          type="students" 
+        />
 
         {/* CORRECTED: Now uses localStats.staff_entered */}
-        <StatCard icon="fa-users" title="TOTAL STAFFS ENTERED" value={localStats.staff_entered ?? 0} type="staff" />
+        <StatCard 
+          icon="fa-users" 
+          title="TOTAL STAFFS ENTERED" 
+          value={localStats?.staff_entered ?? 0} 
+          type="staff" 
+        />
 
-        <StatCard icon="fa-times-circle" title="FAILED SCANS" value={localStats.failed_scans ?? 0} type="failed" />
+        <StatCard 
+          icon="fa-times-circle" 
+          title="FAILED SCANS" 
+          value={localStats?.failed_scans ?? 0} 
+          type="failed" 
+        />
       </div>
 
       <div className="result-section">
@@ -1542,6 +1878,62 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         pdfBlob={pdfBlob}
         filename={pdfFilename}
       />
+
+      {registerModalOpen && (
+        <div className="modal-backdrop">
+          <div className="modal register-modal">
+            <h2>Register New User</h2>
+            <form onSubmit={submitRegisterForm}>
+              <label>Name:<input name="full_name" value={registerForm.full_name} onChange={handleRegisterInput} autoFocus /></label>
+              <label>ID Number:<input name="id_no" value={registerForm.id_no} readOnly style={{backgroundColor: '#f8f9fa', color: '#6c757d'}} /></label>
+              <label>Department:
+                <select name="department" value={registerForm.department} onChange={handleRegisterInput}>
+                  <option value="">Select Department</option>
+                  {departments.length > 0 ? departments.map(dept => (
+                    <option key={dept.id} value={dept.name}>{dept.name}</option>
+                  )) : <option disabled>Loading departments...</option>}
+                </select>
+              </label>
+              <label>Role:<select name="role" value={registerForm.role} onChange={handleRegisterInput}>
+                <option value="student">Student</option>
+                <option value="staff">Staff</option>
+              </select></label>
+              <div className="form-full-width">
+                <label>
+                  Photo:
+                  <input type="file" accept="image/*" onChange={handleImageUpload} style={{marginTop: '5px'}} />
+                  {imagePreview && (
+                    <div className="image-preview-container">
+                      <img src={imagePreview} alt="Preview" />
+                      <button type="button" onClick={removeImage} className="remove-image-btn">Remove</button>
+                    </div>
+                  )}
+                </label>
+              </div>
+              <div className="form-full-width">
+                <label>
+                  RFID Card:
+                  {registerForm.rfid_uid ? (
+                    <span className="rfid-uid">{registerForm.rfid_uid}</span>
+                  ) : (
+                    <button type="button" onClick={handleStartRFIDRegistration} disabled={rfidRegisterListening}>{rfidRegisterListening ? 'Listening for card...' : 'Assign RFID Card'}</button>
+                  )}
+                </label>
+              </div>
+              
+              {/* Error message with fixed height to prevent layout shift */}
+              <div className="error-message" style={{visibility: registerError ? 'visible' : 'hidden'}}>
+                {registerError || 'Placeholder'}
+              </div>
+              
+              <div style={{display:'flex', gap:'10px', marginTop:8}}>
+                <button type="submit" className="btn btn-primary">Register</button>
+                <button type="button" className="btn btn-secondary" onClick={closeRegisterModal}>Cancel</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -377,3 +377,181 @@
     justify-content: center;
   }
 }
+
+.modal-backdrop {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  z-index: 1002;
+  background: rgba(30,41,59,0.58);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.register-modal {
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 10px 44px rgba(0,0,0,0.12), 0 1.5px 6px rgba(30,64,175,0.07);
+  width: 700px;
+  max-width: 90vw;
+  padding: 38px 36px 30px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  position: relative;
+  animation: popin 0.18s cubic-bezier(.62,.01,.23,1.05);
+}
+@keyframes popin { from { transform: scale(0.92); opacity: 0.4; } to { transform: scale(1); opacity: 1; } }
+
+.register-modal h2 {
+  text-align: center;
+  color: #1e293b;
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin-bottom: 18px;
+}
+.register-modal form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.register-modal .form-full-width {
+  grid-column: 1 / -1;
+}
+.register-modal label {
+  display: flex;
+  flex-direction: column;
+  font-size: 1rem;
+  font-weight: 500;
+  color: #334155;
+  gap: 5px;
+  margin-bottom: 1px;
+}
+.register-modal input, .register-modal select {
+  font-size: 1rem;
+  padding: 10px 12px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 7px;
+  outline: none;
+  margin-top: 3px;
+  transition: border-color 0.2s;
+}
+.register-modal input:focus, .register-modal select:focus {
+  border-color: #3b82f6;
+}
+.register-modal .rfid-uid {
+  font-size: 1.02rem;
+  padding: 5px 12px;
+  color: #1e293b;
+  border: 1px solid #16a34a;
+  background: #ecfdf5;
+  border-radius: 5px;
+  margin-top: 7px;
+  margin-bottom: 2px;
+  display: inline-block;
+  word-break: break-all;
+}
+
+.register-modal .image-preview-container {
+  position: relative;
+  display: inline-block;
+  margin-top: 10px;
+}
+
+.register-modal .image-preview-container img {
+  max-width: 150px;
+  max-height: 150px;
+  border-radius: 8px;
+  border: 1px solid #ddd;
+  display: block;
+}
+
+.register-modal .image-preview-container .remove-image-btn {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  padding: 4px 8px;
+  font-size: 12px;
+  background: #ef4444;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+  transition: background 0.2s;
+}
+
+.register-modal .image-preview-container .remove-image-btn:hover {
+  background: #dc2626;
+}
+.register-modal button[type="button"]:not(.btn-primary):not(.btn-secondary) {
+  margin-top: 8px;
+  font-size: 0.99rem;
+  padding: 8px 15px;
+  background: #e0e7ef;
+  border: none;
+  border-radius: 6px;
+  color: #0369a1;
+  cursor: pointer;
+  transition: background 0.17s;
+}
+.register-modal button[type="button"]:not(.btn-primary):not(.btn-secondary):hover {
+  background: #c7d2fe;
+}
+.register-modal .btn-primary {
+  background: #3b82f6;
+  color: #fff;
+  margin-right: 6px;
+  padding: 10px 24px;
+  font-size: 1rem;
+  min-width: 120px;
+}
+.register-modal .btn-primary:hover {
+  background: #2563eb;
+}
+.register-modal .btn-secondary {
+  background: #f2f5fa;
+  color: #52525b;
+  border: 1px solid #cbd5e1;
+  padding: 10px 24px;
+  font-size: 1rem;
+  min-width: 120px;
+  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.register-modal .btn-secondary:hover {
+  background: #e5e7eb;
+}
+.register-modal .error-message {
+  color: #dc2626;
+  background: #fef2f2;
+  border-radius: 4px;
+  font-size: 1rem;
+  padding: 8px 12px;
+  border: 1px solid #fecaca;
+  text-align: center;
+  min-height: 40px; /* Fixed height to prevent layout shift */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+  grid-column: 1 / -1; /* Span full width in grid */
+}
+
+/* Responsive design for registration modal */
+@media (max-width: 768px) {
+  .register-modal {
+    width: 95vw;
+    max-width: 500px;
+    padding: 20px;
+  }
+  
+  .register-modal form {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+}

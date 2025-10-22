@@ -16,6 +16,24 @@ function RecognitionResult({ recognition }) {
   // Check if the image is the university logo (for failed scans with no person)
   const isLogoImage = recognition.image_path && recognition.image_path.includes('urioslogo.jpg');
 
+  // Construct proper image URL
+  const getImageUrl = () => {
+    if (!recognition.image_path) return '';
+    
+    // If path already starts with /, use it directly
+    if (recognition.image_path.startsWith('/')) {
+      return `http://localhost:8000${recognition.image_path}`;
+    }
+    
+    // If path starts with 'static/', add leading slash
+    if (recognition.image_path.startsWith('static/')) {
+      return `http://localhost:8000/${recognition.image_path}`;
+    }
+    
+    // Otherwise, assume it's in static/images/
+    return `http://localhost:8000/static/images/${recognition.image_path}`;
+  };
+
   return (
     <>
       <div className={`result-status ${isSuccess ? 'success' : 'failed'}`}>
@@ -23,9 +41,15 @@ function RecognitionResult({ recognition }) {
       </div>
       <div className="student-box">
         <img 
-          src={`http://localhost:8000${recognition.image_path}`} 
+          src={getImageUrl()} 
           alt="Student Photo"
           className={isLogoImage ? 'logo-placeholder' : ''}
+          onError={(e) => {
+            console.error('Failed to load image:', recognition.image_path);
+            console.log('Attempted URL:', getImageUrl());
+            // Fallback to placeholder if image fails to load
+            e.target.style.display = 'none';
+          }}
         />
         <p className="name">{recognition.full_name}</p>
         <p className="department">{recognition.department}</p>

@@ -6,6 +6,7 @@ import time
 import threading
 import logging
 import schedule
+import shutil
 from fastapi import FastAPI, WebSocket, Request, Depends
 from fastapi.responses import HTMLResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
@@ -254,6 +255,22 @@ async def get_users(db: Session = Depends(get_db)):
     except Exception as e:
         print(f"❌ Error fetching users: {e}")
         return []
+
+@app.get("/get_departments")
+async def get_departments(db: Session = Depends(get_db)):
+    """Get all departments from database for registration dropdown"""
+    try:
+        departments = db.query(models.Department).all()
+        department_list = []
+        
+        for dept in departments:
+            department_list.append({
+                "id": dept.id,
+                "name": dept.name
+            })
+        return {"success": True, "departments": department_list}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
 
 @app.get("/get_users_json")
 async def get_users_with_json_images(db: Session = Depends(get_db)):
@@ -925,7 +942,7 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
             if not is_live:
                 print(f"🚫 SPOOFING DETECTED: {liveness_reason}")
                 # Log failed scan due to spoofing
-                log_failed_scan(db, id_no, "Spoofing Detected", f"Photo/fake face detected - {liveness_reason}")
+                log_failed_scan(db, id_no, "Spoofing Detected", f"Photo/fake face detected")
                 
                 return {
                     "status": "FAIL_SPOOFING_DETECTED",
@@ -1827,3 +1844,85 @@ async def get_user_by_rfid(rfid_uid: str, db: Session = Depends(get_db)):
         
     except Exception as e:
         return {"error": str(e), "success": False}
+
+@app.post("/register_user")
+async def register_user(
+    full_name: str = Form(...),
+    id_no: str = Form(...),
+    department: str = Form(...),
+    role: str = Form(...),
+    rfid_uid: str = Form(...),
+    image: UploadFile = File(None),
+    db: Session = Depends(get_db),
+):
+    """
+    Register a new user and assign an RFID card UID.
+    Now supports image upload for face recognition.
+    """
+    try:
+        # Check duplicate id_no or RFID
+        if db.query(models.User).filter(models.User.id_no == id_no).first():
+            return {"success": False, "error": "Duplicate ID number"}
+        if db.query(models.User).filter(models.User.rfid_uid == rfid_uid).first():
+            return {"success": False, "error": "RFID UID already assigned"}
+        # Try to find department or create
+        dept_obj = db.query(models.Department).filter(models.Department.name == department).first()
+        if not dept_obj:
+            dept_obj = models.Department(name=department)
+            db.add(dept_obj)
+            db.commit()
+        # Create user folder and save image
+        folder_name = f"{full_name.replace(' ', '_')}_{id_no}"
+        os.makedirs(f"database/{folder_name}", exist_ok=True)
+        
+        # Save user image if provided
+        image_path = ""
+        static_image_path = ""
+        if image and image.filename:
+            image_filename = f"{full_name.replace(' ', '_')}.jpg"
+            
+            # Save to database folder for face recognition
+            db_image_path = f"database/{folder_name}/{image_filename}"
+            with open(db_image_path, "wb") as buffer:
+                content = await image.read()
+                buffer.write(content)
+            
+            # Also save to static folder for display in frontend
+            static_image_path = f"static/images/{image_filename}"
+            os.makedirs("static/images", exist_ok=True)
+            
+            # Copy to static folder
+            shutil.copy(db_image_path, static_image_path)
+            
+            # Store the static path for frontend access (with leading slash)
+            image_path = f"/static/images/{image_filename}"
+        
+        # Create user
+        user = models.User(
+            full_name=full_name,
+            id_no=id_no,
+            department_id=dept_obj.id,
+            role=models.RoleEnum(role),
+            folder_name=folder_name,
+            image_path=image_path,
+            rfid_uid=rfid_uid,
+        )
+        db.add(user)
+        db.commit()
+        
+        # Rebuild face recognition database to include new user
+        print(f"Rebuilding face recognition database to include {full_name}...")
+        face_system.build_database('database')
+        print("Face recognition database updated!")
+        
+        return {"success": True, "user": {
+            "full_name": user.full_name,
+            "id_no": user.id_no,
+            "department": department,
+            "role": role,
+            "rfid_uid": rfid_uid,
+            "image_path": image_path,
+        }}
+    except Exception as e:
+        db.rollback()
+        return {"success": False, "error": str(e)}

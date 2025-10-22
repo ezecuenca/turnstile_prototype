@@ -11,11 +11,8 @@ function RFIDScanner({ onRFIDDetected, onError, onStartScanning, onStopScanning 
   const reconnectTimeoutRef = useRef(null);
 
   useEffect(() => {
-    // Establish WebSocket connection immediately when component mounts
-    startRFIDWebSocket();
-    
+    // NO automatic connection here anymore. Only connect when explicitly starting scanner.
     return () => {
-      // Cleanup on unmount
       if (wsRef.current) {
         wsRef.current.close();
       }
@@ -46,8 +43,10 @@ function RFIDScanner({ onRFIDDetected, onError, onStartScanning, onStopScanning 
         if (onStartScanning) {
           onStartScanning();
         }
-        
-        // WebSocket connection is already established in useEffect
+
+        // FIX: Ensure WebSocket is (re-)initialized EVERY time scanning is started
+        startRFIDWebSocket();
+
       } else {
         const errorData = await response.json();
         throw new Error(errorData.error || 'Failed to start RFID scanner');
