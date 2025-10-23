@@ -1374,7 +1374,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const startContinuousFaceRecognition = (videoElement) => {
     console.log('📸 Capturing face for recognition (one time)...');
     
-    // Wait 1 second for camera to stabilize, then capture ONCE
+    // OPTIMIZATION: Reduced camera stabilization from 1 second to 500ms for faster recognition
     setTimeout(() => {
       if (!cameraWindowRef.current || cameraWindowRef.current.closed) {
         console.log('Camera closed, skipping face recognition');
@@ -1383,7 +1383,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
       
       console.log('📷 Capturing frame for face recognition...');
       captureFaceForRecognition(videoElement);
-    }, 1000);
+    }, 500);
   };
   
   // NEW: Check continuously if face has moved away (no face for 2 seconds = auto-reset)
@@ -1421,17 +1421,22 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     const canvas = document.createElement('canvas');
     const context = canvas.getContext('2d');
     
-    canvas.width = videoElement.videoWidth;
-    canvas.height = videoElement.videoHeight;
+    // OPTIMIZATION: Resize to 640x480 for faster processing
+    const targetWidth = 640;
+    const targetHeight = 480;
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
     
-    context.drawImage(videoElement, 0, 0);
+    // Draw video frame scaled down
+    context.drawImage(videoElement, 0, 0, targetWidth, targetHeight);
     
     // Convert to blob and send for recognition
+    // OPTIMIZATION: Reduced quality to 0.6 for faster upload
     canvas.toBlob(async (blob) => {
       if (blob) {
         await testFaceRecognition(blob);
       }
-    }, 'image/jpeg', 0.8);
+    }, 'image/jpeg', 0.6);
   };
 
   // Manual test functions removed - only RFID-triggered testing is used now

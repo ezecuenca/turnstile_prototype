@@ -9,6 +9,7 @@ function RFIDScanner({ onRFIDDetected, onError, onStartScanning, onStopScanning 
   
   const wsRef = useRef(null);
   const reconnectTimeoutRef = useRef(null);
+  const cardResetTimeoutRef = useRef(null);
 
   useEffect(() => {
     // NO automatic connection here anymore. Only connect when explicitly starting scanner.
@@ -18,6 +19,9 @@ function RFIDScanner({ onRFIDDetected, onError, onStartScanning, onStopScanning 
       }
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current);
+      }
+      if (cardResetTimeoutRef.current) {
+        clearTimeout(cardResetTimeoutRef.current);
       }
     };
   }, []);
@@ -81,6 +85,12 @@ function RFIDScanner({ onRFIDDetected, onError, onStartScanning, onStopScanning 
         reconnectTimeoutRef.current = null;
       }
       
+      // Clear card reset timeout
+      if (cardResetTimeoutRef.current) {
+        clearTimeout(cardResetTimeoutRef.current);
+        cardResetTimeoutRef.current = null;
+      }
+      
       setIsScanning(false);
       setIsConnected(false);
       setScanStatus('RFID scanner stopped - Click Start to scan again');
@@ -124,6 +134,12 @@ function RFIDScanner({ onRFIDDetected, onError, onStartScanning, onStopScanning 
         if (cardUID && cardUID !== lastCardUID) {
           setLastCardUID(cardUID);
           
+          // Clear any existing reset timeout
+          if (cardResetTimeoutRef.current) {
+            clearTimeout(cardResetTimeoutRef.current);
+            cardResetTimeoutRef.current = null;
+          }
+          
           // Get user data for this RFID UID
           try {
             const userResponse = await fetch(`http://localhost:8000/users/by-rfid/${cardUID}`);
@@ -138,6 +154,14 @@ function RFIDScanner({ onRFIDDetected, onError, onStartScanning, onStopScanning 
                     user: userData.user
                   });
                 }
+                
+                // FIX: Reset lastCardUID after 1.5 seconds to allow same card to be scanned again
+                cardResetTimeoutRef.current = setTimeout(() => {
+                  console.log('🔄 Resetting lastCardUID to allow re-scanning same card');
+                  setLastCardUID(null);
+                  cardResetTimeoutRef.current = null;
+                }, 1500);
+                
               } else {
                 setScanStatus(`Unknown card: ${cardUID}`);
               }

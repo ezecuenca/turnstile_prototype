@@ -924,7 +924,8 @@ async def verify_entry(id_no: str = Form(...), image: UploadFile = File(...), db
     try:
         frame_pil = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
         print("Running YOLOv8 face detection...")
-        results = face_system.detector(frame, verbose=False, imgsz=320)
+        # OPTIMIZATION: Reduced image size from 320 to 256 for faster detection
+        results = face_system.detector(frame, verbose=False, imgsz=256)
         
         if results and results[0].boxes.data.tolist():
             detections = results[0].boxes.data.tolist()
@@ -1181,7 +1182,8 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
             }
         
         print("Running YOLOv8 face detection...")
-        results = face_system.detector(frame, verbose=False, imgsz=320)
+        # OPTIMIZATION: Reduced image size from 320 to 256 for faster detection
+        results = face_system.detector(frame, verbose=False, imgsz=256)
         
         if results and results[0].boxes.data.tolist():
             detections = results[0].boxes.data.tolist()
