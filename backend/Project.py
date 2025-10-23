@@ -44,12 +44,12 @@ class FaceRecognitionSystem:
         self.known_face_embeddings = {}
         self.known_face_names = []
         
-        # Anti-spoofing variables
+        # Anti-spoofing variables - OPTIMIZED for speed
         self.frame_buffer = []  # Store recent frames for motion analysis
-        self.buffer_size = 10   # Number of frames to analyze
+        self.buffer_size = 6   # Reduced from 10 to 6 for faster processing
         self.motion_threshold = 500  # Minimum motion required for liveness
         self.detection_history = []  # Track detection results for consistency
-        self.max_history = 20  # Maximum detection history to keep
+        self.max_history = 12  # Reduced from 20 to 12 for faster processing
 
     def reset_detection_state(self):
         """Reset the anti-spoofing detection state - useful for new sessions"""
@@ -169,8 +169,8 @@ class FaceRecognitionSystem:
             is_live = liveness_score > 0.70
             reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [STRONG SCREEN DETECTED]"
         elif len(self.detection_history) < 3:
-            # Initial detections - lenient to allow real faces
-            is_live = liveness_score > 0.55
+            # Initial detections - more lenient to allow real faces on first scan
+            is_live = liveness_score > 0.50  # Reduced from 0.55 for better first-scan reliability
             reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [INITIAL]"
         elif len(self.detection_history) < 5:
             # Early detections - moderate threshold

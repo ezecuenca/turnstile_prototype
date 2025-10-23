@@ -516,6 +516,18 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
                 setTimeout(() => {
                   fetchCurrentStats();
                 }, 100);
+                
+                // SPEED OPTIMIZATION: Auto-clear result after 1 second to prepare for next user
+                setTimeout(() => {
+                  setTestResult(null);
+                  setRfidDetected(null);
+                  setRfidUser(null);
+                  setFaceScanned(false);
+                  setScannedUserName('');
+                  window.faceRecognitionResult = null;
+                  updateCameraStatus('📸 Ready for next person - Show your face to the camera');
+                  console.log('🔄 Auto-cleared success result - Ready for next user');
+                }, 1000);
               }, 'image/jpeg');
             }
           }
@@ -1014,18 +1026,21 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
           
           // Clear RFID mode and result after successful verification
           if (result.status === 'SUCCESS') {
+            // SPEED OPTIMIZATION: Auto-clear after 1 second to prepare for next user
             setTimeout(() => {
               setIsRFIDMode(false);
               setRfidDetected(null);
               setRfidUser(null);
               setSelectedUserId('');
-              setTestResult(null); // Clear the recognition result after 3 seconds
-            }, 3000);
+              setTestResult(null); // Clear the recognition result after 1 second
+              console.log('🔄 Cleared result - Ready for next user');
+            }, 1000);
           } else {
-            // For failed attempts, clear after 3 seconds
+            // For failed attempts, clear after 1 second
             setTimeout(() => {
               setTestResult(null);
-            }, 3000);
+              console.log('🔄 Cleared failed result - Ready for next user');
+            }, 1000);
           }
           
           // Update stats
@@ -1539,17 +1554,18 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         // Refresh failed scans stats
         fetchCurrentStats();
         
-        // Clear result and start new cycle after 3 seconds
+        // SPEED OPTIMIZATION: Clear result and start new cycle after 1 second
         setTimeout(() => {
           setTestResult(null);
           updateCameraStatus('📸 Ready - Show your face to the camera');
+          console.log('🔄 Cleared failed result - Ready for next scan');
           if (cameraWindowRef.current && !cameraWindowRef.current.closed) {
             const video = cameraWindowRef.current.document.getElementById('cameraVideo');
             if (video) {
               startContinuousFaceRecognition(video);
             }
           }
-        }, 3000);
+        }, 1000);
       } else if (result.status === 'FAIL_SPOOFING_DETECTED') {
         updateCameraStatus('❌ Photo/fake face detected - Use real face', false);
         
@@ -1598,6 +1614,11 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
 
     // Handle RFID results - format them properly
     if (testResult.isRFIDMode && testResult.status === 'SUCCESS') {
+      // Add safety check for user object
+      if (!testResult.user) {
+        console.error('❌ testResult.user is undefined in RFID SUCCESS mode');
+        return null;
+      }
       return {
         full_name: testResult.user.full_name,
         id_no: testResult.user.id_no,
@@ -1624,13 +1645,26 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
 
     switch (testResult.status) {
       case 'SUCCESS':
+        // Add safety check for user object
+        if (!testResult.user) {
+          console.error('❌ testResult.user is undefined in SUCCESS case');
+          return {
+            full_name: 'ERROR',
+            id_no: 'UNKNOWN',
+            department: 'DATA ERROR',
+            image_path: '/static/images/urioslogo.jpg',
+            status: 'FAILED',
+            failure_reason: 'User data missing',
+            log_time: new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})
+          };
+        }
         return {
           full_name: testResult.user.full_name,
           id_no: testResult.user.id_no,
           department: testResult.user.department,
           image_path: testResult.user.image_path,
-          status: testResult.attendance.action,
-          log_time: testResult.attendance.time,
+          status: testResult.attendance?.action || 'TIME IN',
+          log_time: testResult.attendance?.time || new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}),
           id_verified: testResult.id_verified
         };
       case 'MISMATCH_WARNING':
