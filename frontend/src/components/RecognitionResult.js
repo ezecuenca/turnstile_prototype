@@ -10,8 +10,10 @@ function RecognitionResult({ recognition }) {
   // Determine if this is a success or failure case
   const isSuccess = recognition.status === 'TIME IN' || 
                     recognition.status === 'TIME OUT' || 
-                    recognition.status === 'ALREADY COMPLETED';
-  const isFailed = recognition.status === 'FAILED';
+                    recognition.status === 'ALREADY COMPLETED' ||
+                    recognition.status === 'SUCCESS';
+  const isFailed = recognition.status === 'FAILED' || 
+                   recognition.failure_reason;
   
   // Check if the image is the university logo (for failed scans with no person)
   const isLogoImage = recognition.image_path && recognition.image_path.includes('urioslogo.jpg');

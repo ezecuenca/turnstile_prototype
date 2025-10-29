@@ -1,11 +1,10 @@
-// FILE: src/components/Dashboard.js
+// Dashboard.js
 
 import React, { useState, useEffect, useRef } from 'react';
 import Sidebar from './Sidebar';
 import Header from './Header';
 import AnalyticsDashboard from './AnalyticsDashboard';
 
-// This component now receives the `onLogout` function as a prop
 function Dashboard({ onLogout }) {
   const [stats, setStats] = useState({
     total_entries: 0,

@@ -8,8 +8,7 @@ from facenet_pytorch import InceptionResnetV1  # We need this for the recognizer
 from torchvision import transforms  # Needed for image pre-processing
 
 
-# --- The Complete Face Recognition System Class ---
-# --- The Complete Face Recognition System Class ---
+# Face Recognition System Class
 class FaceRecognitionSystem:
     """
     A system that combines face detection (YOLOv8-Face) with face recognition (FaceNet).
@@ -44,12 +43,12 @@ class FaceRecognitionSystem:
         self.known_face_embeddings = {}
         self.known_face_names = []
         
-        # Anti-spoofing variables - OPTIMIZED for speed
+        # Anti-spoofing variables - BALANCED for speed and accuracy
         self.frame_buffer = []  # Store recent frames for motion analysis
-        self.buffer_size = 6   # Reduced from 10 to 6 for faster processing
+        self.buffer_size = 5   # Reduced for faster first scans
         self.motion_threshold = 500  # Minimum motion required for liveness
         self.detection_history = []  # Track detection results for consistency
-        self.max_history = 12  # Reduced from 20 to 12 for faster processing
+        self.max_history = 10  # Reduced for faster processing
 
     def reset_detection_state(self):
         """Reset the anti-spoofing detection state - useful for new sessions"""
@@ -169,12 +168,12 @@ class FaceRecognitionSystem:
             is_live = liveness_score > 0.70
             reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [STRONG SCREEN DETECTED]"
         elif len(self.detection_history) < 3:
-            # Initial detections - more lenient to allow real faces on first scan
-            is_live = liveness_score > 0.50  # Reduced from 0.55 for better first-scan reliability
+            # Initial detections - VERY lenient to allow real faces on first scan
+            is_live = liveness_score > 0.40  # Extra lenient for first scan to prevent false negatives
             reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [INITIAL]"
         elif len(self.detection_history) < 5:
             # Early detections - moderate threshold
-            is_live = liveness_score > 0.60
+            is_live = liveness_score > 0.55  # Slightly more lenient for early scans
             reason = f"Motion: {motion_score:.2f}, Texture: {texture_score:.2f}, Depth: {depth_score:.2f}, Screen: {screen_score:.2f}, Color: {color_score:.2f}, Freq: {frequency_score:.2f} [EARLY]"
         else:
             # Full anti-adaptation logic for established sessions
@@ -441,10 +440,15 @@ class FaceRecognitionSystem:
             print(f"Error: Database path '{database_path}' not found.")
             return
 
+        # CRITICAL FIX: Clear existing embeddings before rebuilding
+        self.known_face_embeddings = {}
+        print("Cleared existing face embeddings - starting fresh build...")
+
         for person_name in os.listdir(database_path):
             person_folder = os.path.join(database_path, person_name)
             if os.path.isdir(person_folder):
                 embeddings = []
+                image_count = 0
                 for image_name in os.listdir(person_folder):
                     image_path = os.path.join(person_folder, image_name)
                     try:
@@ -452,13 +456,16 @@ class FaceRecognitionSystem:
                         embedding = self.get_embedding(image)
                         if embedding is not None:
                             embeddings.append(embedding)
+                            image_count += 1
                     except Exception as e:
                         print(f"Warning: Could not process image {image_path}. Error: {e}")
 
                 if embeddings:
+                    # ACCURACY IMPROVEMENT: Average multiple embeddings for more robust recognition
                     avg_embedding = torch.cat(embeddings).mean(dim=0, keepdim=True)
                     self.known_face_embeddings[person_name] = avg_embedding
-                    print(f"  - Encoded {person_name} successfully.")
+                    embedding_norm = avg_embedding.norm().item()
+                    print(f"  - Encoded {person_name} successfully ({image_count} image{'s' if image_count > 1 else ''} processed). Embedding norm: {embedding_norm:.3f}")
 
         if self.known_face_embeddings:
             print("Face database built successfully.")

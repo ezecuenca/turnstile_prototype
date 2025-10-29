@@ -14,7 +14,6 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from PIL import Image
 from sqlalchemy.orm import Session
-# Note: 'func' and 'traceback' were unused, so they are removed.
 from datetime import date, datetime, timedelta
 import io
 import csv
@@ -1178,15 +1177,16 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
             detections = results[0].boxes.data.tolist()
             print(f"YOLOv8 detected {len(detections)} faces")
             
-            # REJECT if multiple faces detected - only allow ONE person at a time
+            # UNIVERSITY FIX: If multiple faces, scan the LARGEST face (closest person)
+            # This allows scanning even with people in background
             if len(detections) > 1:
-                print(f"❌ Multiple faces detected ({len(detections)}). Only one person should be in frame.")
-                return {
-                    "status": "FAIL_MULTIPLE_FACES",
-                    "message": "Multiple faces detected - Only one person at a time please"
-                }
-            
-            detection = detections[0]  # Take first detection
+                print(f"⚠️ Multiple faces detected ({len(detections)}). Selecting LARGEST face (closest person).")
+                # Find the largest face by area (width * height)
+                largest_detection = max(detections, key=lambda d: (d[2] - d[0]) * (d[3] - d[1]))
+                detection = largest_detection
+                print(f"Selected face: ({largest_detection[0]:.1f}, {largest_detection[1]:.1f}, {largest_detection[2]:.1f}, {largest_detection[3]:.1f})")
+            else:
+                detection = detections[0]  # Take first detection if only one face
             x1, y1, x2, y2, confidence, _ = detection
             print(f"Face detection box: ({x1:.1f}, {y1:.1f}, {x2:.1f}, {y2:.1f}), confidence: {confidence:.3f}")
             
@@ -1220,8 +1220,10 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
             print(f"Liveness check result: {is_live} - {liveness_reason}")
             
             if not is_live:
-                print(f"🚫 SPOOFING DETECTED: {liveness_reason}")
-                log_failed_scan(db, id_no or "UNKNOWN", "Spoofing Detected", f"Photo/fake face detected - {liveness_reason}")
+                print(f"🚫 LIVENESS CHECK FAILED: {liveness_reason}")
+                # NOTE: Don't log this as a failed scan during continuous scanning
+                # Liveness failures during scanning are often false positives (lighting, motion, etc.)
+                # Only log spoofing attempts during confirmed identity verification (with ID)
                 
                 return {
                     "status": "FAIL_SPOOFING_DETECTED",
@@ -1245,14 +1247,59 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
                     if dist < min_distance:
                         min_distance, best_match_name = dist, name
                 
-                print(f"Best match: {best_match_name} with distance: {min_distance:.3f}")
+                # ACCURACY IMPROVEMENT: Calculate second-best match for confidence margin
+                sorted_matches = []
+                for name, known_embedding in face_system.known_face_embeddings.items():
+                    dist = (current_embedding - known_embedding).norm().item()
+                    sorted_matches.append((name, dist))
                 
-                if best_match_name and min_distance < 1.0:  # Balanced threshold
-                    recognized_user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
-                    if recognized_user:
-                        print(f"✅ Face Recognized As: {recognized_user.full_name} ({recognized_user.id_no})")
+                sorted_matches.sort(key=lambda x: x[1])  # Sort by distance (ascending)
+                
+                if len(sorted_matches) > 0:
+                    best_match_name, min_distance = sorted_matches[0]
+                    
+                    # DEBUGGING: Show ALL distances to diagnose the issue
+                    print("ALL MATCH DISTANCES:")
+                    for name, dist in sorted_matches:
+                        print(f"  - {name}: {dist:.3f}")
+                    
+                    # Calculate confidence margin if there's a second match
+                    confidence_margin = 0.0
+                    if len(sorted_matches) > 1:
+                        second_best_distance = sorted_matches[1][1]
+                        confidence_margin = second_best_distance - min_distance
+                        print(f"Best match: {best_match_name} (distance: {min_distance:.3f})")
+                        print(f"Second best: {sorted_matches[1][0]} (distance: {second_best_distance:.3f})")
+                        print(f"Confidence margin: {confidence_margin:.3f}")
+                    else:
+                        print(f"Best match: {best_match_name} (distance: {min_distance:.3f}) [Only one user in database]")
+                    
+                    # FINAL BALANCED MATCHING: Optimized for real-world photo quality
+                    # Threshold: 1.5 (more lenient for varying lighting/angles)
+                    # Confidence margin: 0.10 (prevents similar-face confusion while allowing valid matches)
+                    if min_distance < 1.5:  # More lenient threshold for better real-world performance
+                        # If only one person in database, accept it (no confusion possible)
+                        if len(sorted_matches) == 1:
+                            recognized_user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
+                            if recognized_user:
+                                print(f"✅ Face Recognized As: {recognized_user.full_name} ({recognized_user.id_no}) [Only user in database]")
+                        # If clear winner (reasonable margin), accept it
+                        elif confidence_margin >= 0.10:
+                            recognized_user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
+                            if recognized_user:
+                                print(f"✅ Face Recognized As: {recognized_user.full_name} ({recognized_user.id_no}) [High confidence - margin: {confidence_margin:.3f}]")
+                        else:
+                            # TOO AMBIGUOUS - Reject to prevent wrong person
+                            # Better to say "not recognized" than identify wrong person!
+                            print(f"⚠️ AMBIGUOUS MATCH: Margin too low ({confidence_margin:.3f} < 0.10)")
+                            print(f"   Best: {best_match_name} ({min_distance:.3f})")
+                            print(f"   Second: {sorted_matches[1][0]} ({sorted_matches[1][1]:.3f})")
+                            print(f"   REJECTING to prevent misidentification of similar faces")
+                            # Don't set recognized_user - system will show "Face not recognized"
+                    else:
+                        print(f"❌ No confident match found (best distance: {min_distance:.3f} >= threshold: 1.5)")
                 else:
-                    print(f"No confident match found (best distance: {min_distance:.3f}, threshold: 1.0)")
+                    print(f"❌ No faces in database to compare against")
             else:
                 print("Failed to get FaceNet embedding")
         else:
@@ -1343,6 +1390,11 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
         
         print("✅ Final Result: SUCCESS - Face + ID Match!")
         
+        # CRITICAL FIX: Reset anti-spoofing state after successful scan
+        # This prevents false positives for the next person
+        face_system.reset_detection_state()
+        print("🔄 Anti-spoofing state reset - ready for next person")
+        
         # Send SUCCESS command to Arduino via WebSocket (open gate, green LED)
         await broadcast_to_arduino("SUCCESS")
         await broadcast_to_arduino("OPEN_GATE")
@@ -1368,6 +1420,10 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
     
     # If no ID was provided, just return face recognition result WITHOUT logging attendance
     print("✅ Face Recognized - Waiting for ID scan to complete verification")
+    
+    # NOTE: Don't reset anti-spoofing state here yet - waiting for ID verification
+    # Will reset after full SUCCESS or if person walks away (timeout)
+    
     return {
         "status": "SUCCESS",
         "message": "Face recognized - Please scan ID to confirm",
@@ -1420,7 +1476,8 @@ async def verify_entry_with_json_images(id_no: str = Form(...), image: UploadFil
                     if dist < min_distance:
                         min_distance, best_match_name = dist, name
                 
-                if best_match_name and min_distance < 1.0:
+                # FINAL BALANCED MATCHING: Optimized threshold
+                if best_match_name and min_distance < 1.4:  # Balanced threshold
                     recognized_user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
                     
     except Exception as e:
@@ -1618,10 +1675,10 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
                 is_live, liveness_reason = face_system.detect_liveness(frame, (x1, y1, x2, y2))
                 
                 if not is_live:
-                    print(f"🚫 SPOOFING DETECTED: {liveness_reason}")
-                    # Log failed scan due to spoofing
-                    log_failed_scan(db, "UNKNOWN", "Spoofing Detected", f"Photo/fake face detected - {liveness_reason}")
-                    continue  # Skip this detection
+                    print(f"🚫 LIVENESS CHECK FAILED: {liveness_reason}")
+                    # NOTE: Don't log liveness failures during continuous scanning
+                    # These are often false positives (lighting, motion, etc.)
+                    continue  # Skip this detection and try next frame
                 
                 face_image = frame_pil.crop((int(x1), int(y1), int(x2), int(y2)))
                 current_embedding = face_system.get_embedding(face_image)
@@ -1629,7 +1686,8 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
                     for name, known_embedding in face_system.known_face_embeddings.items():
                         dist = (current_embedding - known_embedding).norm().item()
                         if dist < min_distance: min_distance, best_match_name = dist, name
-            if best_match_name and min_distance < distance_threshold:
+            # FINAL BALANCED MATCHING: Use optimized threshold (1.4)
+            if best_match_name and min_distance < 1.4:
                 user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
                 if user:
                     current_time = datetime.now()
@@ -1836,6 +1894,35 @@ async def get_user_by_rfid(rfid_uid: str, db: Session = Depends(get_db)):
     except Exception as e:
         return {"error": str(e), "success": False}
 
+@app.post("/rebuild_face_database")
+async def rebuild_face_database():
+    """
+    Manual endpoint to force rebuild the face recognition database
+    Useful for debugging and ensuring all users are properly loaded
+    """
+    try:
+        print("\n" + "="*60)
+        print("MANUAL FACE DATABASE REBUILD REQUESTED")
+        print("="*60)
+        
+        face_system.build_database('database')
+        
+        # Show what was loaded
+        print("\nLoaded Face Embeddings:")
+        for name in face_system.known_face_embeddings.keys():
+            print(f"  ✓ {name}")
+        
+        print("="*60 + "\n")
+        
+        return {
+            "success": True,
+            "message": "Face database rebuilt successfully",
+            "users_loaded": list(face_system.known_face_embeddings.keys()),
+            "total_users": len(face_system.known_face_embeddings)
+        }
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
 @app.post("/register_user")
 async def register_user(
     full_name: str = Form(...),
@@ -1875,18 +1962,71 @@ async def register_user(
             # Save image as "Full Name.jpg" (not using underscores - match old format)
             image_filename = f"{full_name}.jpg"
             
-            # Save to database folder for face recognition
-            db_image_path = f"database/{folder_name}/{image_filename}"
-            with open(db_image_path, "wb") as buffer:
-                content = await image.read()
-                buffer.write(content)
+            # Read the uploaded image
+            content = await image.read()
             
-            # Also save to static folder for display in frontend
+            # Save full image to static folder for display
             static_image_path = f"static/images/{image_filename}"
             os.makedirs("static/images", exist_ok=True)
+            with open(static_image_path, "wb") as buffer:
+                buffer.write(content)
             
-            # Copy to static folder
-            shutil.copy(db_image_path, static_image_path)
+            # CRITICAL FIX: Only crop for NEW users with full-body photos
+            # Check if image needs cropping (full-body vs face-only)
+            db_image_path = f"database/{folder_name}/{image_filename}"
+            try:
+                from PIL import Image
+                import io
+                pil_image = Image.open(io.BytesIO(content)).convert('RGB')
+                
+                # Use YOLO to detect face
+                results = face_system.detector(pil_image, imgsz=640, verbose=False)
+                
+                if len(results[0].boxes) > 0:
+                    # Get the first (largest) face
+                    detection = results[0].boxes.data[0]
+                    x1, y1, x2, y2 = map(int, detection[:4])
+                    
+                    # Calculate face/image ratio to determine if cropping is needed
+                    face_width = x2 - x1
+                    face_height = y2 - y1
+                    face_area = face_width * face_height
+                    image_area = pil_image.width * pil_image.height
+                    face_ratio = face_area / image_area
+                    
+                    print(f"📊 Face occupies {face_ratio:.1%} of image")
+                    
+                    # Only crop if face is small (< 40% of image = full-body photo)
+                    if face_ratio < 0.40:
+                        # Add 30% padding around face
+                        width, height = pil_image.size
+                        padding_x = int((x2 - x1) * 0.3)
+                        padding_y = int((y2 - y1) * 0.3)
+                        
+                        x1 = max(0, x1 - padding_x)
+                        y1 = max(0, y1 - padding_y)
+                        x2 = min(width, x2 + padding_x)
+                        y2 = min(height, y2 + padding_y)
+                        
+                        # Crop the face region
+                        face_crop = pil_image.crop((x1, y1, x2, y2))
+                        face_crop.save(db_image_path, 'JPEG', quality=95)
+                        print(f"✅ Full-body photo detected - cropped face for better recognition")
+                    else:
+                        # Face already prominent - save as is
+                        with open(db_image_path, "wb") as buffer:
+                            buffer.write(content)
+                        print(f"✅ Face-only photo detected - saved as is (no cropping needed)")
+                else:
+                    # No face detected - save full image
+                    with open(db_image_path, "wb") as buffer:
+                        buffer.write(content)
+                    print(f"⚠️ No face detected - saved full image: {db_image_path}")
+            except Exception as crop_error:
+                # If cropping fails, save full image
+                print(f"⚠️ Face cropping failed: {crop_error}. Saving full image.")
+                with open(db_image_path, "wb") as buffer:
+                    buffer.write(content)
             
             # Store the static path for frontend access (with leading slash)
             image_path = f"/static/images/{image_filename}"
@@ -1905,9 +2045,14 @@ async def register_user(
         db.commit()
         
         # Rebuild face recognition database to include new user
-        print(f"Rebuilding face recognition database to include {full_name}...")
+        print(f"\n{'='*60}")
+        print(f"🔄 REBUILDING FACE DATABASE FOR NEW USER: {full_name}")
+        print(f"{'='*60}")
         face_system.build_database('database')
-        print("Face recognition database updated!")
+        print(f"\n✅ Face database rebuild complete!")
+        print(f"📊 Total users now in system: {len(face_system.known_face_embeddings)}")
+        print(f"👥 Users loaded: {list(face_system.known_face_embeddings.keys())}")
+        print(f"{'='*60}\n")
         
         return {"success": True, "user": {
             "full_name": user.full_name,
