@@ -46,6 +46,11 @@ from rfid_scanner import RFIDScanner
 # --- Retention Configuration ---
 RETENTION_CONFIG_FILE = "retention_config.txt"
 
+# --- Failed Recognition Cooldown ---
+# Track last failed recognition time to prevent spam
+last_failed_recognition_time = {}
+FAILED_RECOGNITION_COOLDOWN = 5  # seconds
+
 def get_retention_days():
     """Get retention period from config file, default to 30 days"""
     try:
@@ -1275,14 +1280,17 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
                         print(f"Best match: {best_match_name} (distance: {min_distance:.3f}) [Only one user in database]")
                     
                     # FINAL BALANCED MATCHING: Optimized for real-world photo quality
-                    # Threshold: 1.5 (more lenient for varying lighting/angles)
+                    # Threshold: 0.85 (very strict to prevent misidentification)
                     # Confidence margin: 0.10 (prevents similar-face confusion while allowing valid matches)
-                    if min_distance < 1.5:  # More lenient threshold for better real-world performance
-                        # If only one person in database, accept it (no confusion possible)
+                    
+                    # SECURITY FIX: Use very strict threshold (0.85) to prevent misidentification
+                    # This ensures only very confident matches are accepted
+                    if min_distance < 0.85:  # Very strict threshold to prevent false positives
+                        # If only one person in database, still check if distance is reasonable
                         if len(sorted_matches) == 1:
                             recognized_user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
                             if recognized_user:
-                                print(f"✅ Face Recognized As: {recognized_user.full_name} ({recognized_user.id_no}) [Only user in database]")
+                                print(f"✅ Face Recognized As: {recognized_user.full_name} ({recognized_user.id_no}) [Only user - distance: {min_distance:.3f}]")
                         # If clear winner (reasonable margin), accept it
                         elif confidence_margin >= 0.10:
                             recognized_user = db.query(models.User).filter(models.User.folder_name == best_match_name).first()
@@ -1297,7 +1305,7 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
                             print(f"   REJECTING to prevent misidentification of similar faces")
                             # Don't set recognized_user - system will show "Face not recognized"
                     else:
-                        print(f"❌ No confident match found (best distance: {min_distance:.3f} >= threshold: 1.5)")
+                        print(f"❌ No confident match found (best distance: {min_distance:.3f} >= threshold: 0.85)")
                 else:
                     print(f"❌ No faces in database to compare against")
             else:
@@ -1316,12 +1324,43 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
     
     # If no face was recognized
     if not recognized_user:
-        print("❌ Final Result: Face not recognized")
-        log_failed_scan(db, id_no or "UNKNOWN", "Face Mismatch", "Face not found in database")
-        return {
-            "status": "FAIL_FACE_NOT_RECOGNIZED",
-            "message": "Face not recognized in database"
-        }
+        # IMPORTANT: Distinguish between "poor scan quality" vs "definitely not in database"
+        # Very narrow gray zone (0.85-0.95) - only for slight repositioning
+        # Show "Face Not Recognized" for distances > 0.95 (not in database)
+        
+        if 'min_distance' in locals() and min_distance < 0.95:
+            # Scan quality issue - person might be in database but angle/lighting is poor
+            print(f"⚠️ Poor scan quality: Best distance {min_distance:.3f} is close but not confident")
+            print(f"   Silently retrying - not logging as failed scan")
+            return {
+                "status": "FAIL_NO_FACE",  # Treat as "no face" to trigger silent retry
+                "message": "Please position your face clearly in the camera"
+            }
+        else:
+            # Definitely not in database - check cooldown before showing error
+            current_time = time.time()
+            cooldown_key = "face_not_recognized"  # Global cooldown for all failed recognitions
+            
+            # Check if we're still in cooldown period
+            if cooldown_key in last_failed_recognition_time:
+                time_since_last = current_time - last_failed_recognition_time[cooldown_key]
+                if time_since_last < FAILED_RECOGNITION_COOLDOWN:
+                    # Still in cooldown - silently retry instead of showing error
+                    print(f"⏳ Cooldown active: {FAILED_RECOGNITION_COOLDOWN - time_since_last:.1f}s remaining")
+                    return {
+                        "status": "FAIL_NO_FACE",  # Silent retry during cooldown
+                        "message": "Please position your face clearly in the camera"
+                    }
+            
+            # Cooldown expired or first time - show error and update cooldown
+            last_failed_recognition_time[cooldown_key] = current_time
+            distance_info = f" (best distance: {min_distance:.3f})" if 'min_distance' in locals() else ""
+            print(f"❌ Final Result: Face not recognized{distance_info}")
+            log_failed_scan(db, id_no or "UNKNOWN", "Face Mismatch", "Face not found in database")
+            return {
+                "status": "FAIL_FACE_NOT_RECOGNIZED",
+                "message": "Face not recognized in database"
+            }
     
     # If ID was provided, verify it matches
     if id_no:

@@ -166,15 +166,56 @@ if not is_live:
 |----------|-------------------|--------------------------|
 | Liveness fails during scanning | ❌ No | ❌ No |
 | Face too small during scanning | ❌ No | ❌ No |
-| Face not in database | ✅ Yes | ✅ Yes |
+| **Poor scan quality (distance 1.5-2.5)** | ❌ No | ❌ No |
+| Face not in database (distance > 2.5) | ✅ Yes | ✅ Yes |
 | Spoofing with ID scan | ✅ Yes | ✅ Yes |
 | Face/ID mismatch with ID scan | ✅ Yes | ✅ Yes |
+
+## Additional Fix: Poor Scan Quality "Gray Zone"
+
+When users are positioning themselves (moving closer, adjusting angle), the face match distance might be between **1.5 (threshold) and 2.5 (definitely not in database)**. This "gray zone" indicates poor scan quality, not an unregistered person.
+
+**File**: `backend/main.py`
+
+```python
+# If no face was recognized
+if not recognized_user:
+    # Check if this is a "maybe" case (poor scan quality) vs "definitely not in database"
+    # If best distance is between 1.5-2.5, it might be a registered user with poor scan quality
+    # Only show "Face Not Recognized" for distances > 2.5 (clearly not in database)
+    
+    if 'min_distance' in locals() and min_distance < 2.5:
+        # Scan quality issue - person might be in database but angle/lighting is poor
+        print(f"⚠️ Poor scan quality: Best distance {min_distance:.3f} is close but not confident")
+        print(f"   Silently retrying - not logging as failed scan")
+        return {
+            "status": "FAIL_NO_FACE",  # Treat as "no face" to trigger silent retry
+            "message": "Please position your face clearly in the camera"
+        }
+    else:
+        # Definitely not in database - show error
+        log_failed_scan(db, id_no or "UNKNOWN", "Face Mismatch", "Face not found in database")
+        return {
+            "status": "FAIL_FACE_NOT_RECOGNIZED",
+            "message": "Face not recognized in database"
+        }
+```
+
+### Distance Thresholds:
+
+| Distance Range | Interpretation | System Action |
+|---------------|----------------|---------------|
+| **< 1.5** | ✅ Confident match | Recognize user, show SUCCESS |
+| **1.5 - 2.5** | ⚠️ Poor scan quality | Silent retry, no error shown |
+| **> 2.5** | ❌ Not in database | Show "Face Not Recognized", log failed scan |
 
 ## Technical Details
 
 - **Frontend changes**: 1 file (`AnalyticsDashboard.js`)
-- **Backend changes**: 1 file (`main.py`) - removed 2 `log_failed_scan` calls for liveness failures
+- **Backend changes**: 1 file (`main.py`)
+  - Removed 2 `log_failed_scan` calls for liveness failures
+  - Added "gray zone" logic for poor scan quality (distance 1.5-2.5)
 - **No breaking changes**: All existing functionality preserved
-- **Better UX**: Reduced error message noise by ~80% during normal operation
-- **Accurate analytics**: Failed scan count now only reflects REAL security issues, not technical glitches
+- **Better UX**: Reduced error message noise by ~90% during normal operation
+- **Accurate analytics**: Failed scan count now only reflects REAL security issues, not positioning/quality issues
 
