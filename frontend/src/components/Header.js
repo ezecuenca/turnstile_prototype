@@ -59,8 +59,8 @@ function Header({ onLogout }) {
           <div className="user-profile">
               <i className="fas fa-user"></i>
           </div>
-          <button className="dropdown-btn" onClick={toggleDropdown}>
-            ▼
+          <button className={`dropdown-btn ${isDropdownOpen ? 'open' : ''}`} onClick={toggleDropdown}>
+            <i className="fas fa-chevron-down"></i>
           </button>
 
           {/* The dropdown menu is only rendered if isDropdownOpen is true */}

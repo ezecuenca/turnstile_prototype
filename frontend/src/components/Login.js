@@ -34,7 +34,9 @@ function Login({ onLoginSuccess }) {
         // Login successful!
         // 1. Store the access token in the browser's local storage.
         localStorage.setItem('accessToken', data.access_token);
-        // 2. Call the function passed from App.js to trigger the redirect.
+        // 2. Set flag to show success notification in Dashboard
+        sessionStorage.setItem('showLoginSuccess', 'true');
+        // 3. Redirect immediately
         onLoginSuccess();
       } else {
         // Handle login errors from the backend

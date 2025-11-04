@@ -7,6 +7,7 @@ import RFIDScanner from './RFIDScanner';
 import AuditRetentionModal from './AuditRetentionModal';
 import ExportModal from './ExportModal';
 import PDFPreviewModal from './PDFPreviewModal';
+import SuccessModal from './SuccessModal';
 import './AnalyticsDashboard.css';
 
 function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
@@ -39,6 +40,9 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const [pdfBlob, setPdfBlob] = useState(null);
   const [pdfFilename, setPdfFilename] = useState('');
   
+  const [showSuccessModal, setShowSuccessModal] = useState(false);
+  const [successMessage, setSuccessMessage] = useState('');
+  
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
@@ -46,6 +50,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const cameraWindowRef = useRef(null);
   const faceTimeoutRef = useRef(null);
   const lastFaceTimeRef = useRef(Date.now());
+  const lastCheckedDateRef = useRef(new Date().toDateString());
 
   const [registerModalOpen, setRegisterModalOpen] = useState(false);
   const [registerForm, setRegisterForm] = useState({
@@ -242,7 +247,8 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
       }
       
       // Success!
-      alert('✅ User registered successfully!');
+      setSuccessMessage('✅ User registered successfully!');
+      setShowSuccessModal(true);
       closeRegisterModal();
       fetchUsers();
       fetchCurrentStats(); // Ensure the new user counts show up
@@ -259,8 +265,25 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
     // Set up periodic stats refresh every 30 seconds
     const statsInterval = setInterval(fetchCurrentStats, 30000);
     
+    // Check for day change and refresh stats at midnight
+    const checkDayChange = () => {
+      const now = new Date();
+      const currentDate = now.toDateString();
+      
+      // Refresh stats when date changes (new day)
+      if (currentDate !== lastCheckedDateRef.current) {
+        console.log('📅 Day changed - refreshing stats to show today\'s data only');
+        fetchCurrentStats();
+        lastCheckedDateRef.current = currentDate;
+      }
+    };
+    
+    // Check every minute for day change
+    const dayChangeInterval = setInterval(checkDayChange, 60000); // Check every minute
+    
     return () => {
       clearInterval(statsInterval);
+      clearInterval(dayChangeInterval);
     };
   }, []);
 
@@ -330,32 +353,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         if (response.ok) {
           const todayStats = await response.json();
           
-          // If today has no data, try to get the most recent date with data
-          if (todayStats.total_entries === 0) {
-            // Try the last few days to find data
-            for (let daysBack = 1; daysBack <= 7; daysBack++) {
-              const checkDate = new Date();
-              checkDate.setDate(checkDate.getDate() - daysBack);
-              const year = checkDate.getFullYear();
-              const month = String(checkDate.getMonth() + 1).padStart(2, '0');
-              const day = String(checkDate.getDate()).padStart(2, '0');
-              const dateStr = `${year}-${month}-${day}`;
-            
-              response = await fetch(`http://localhost:8000/get_attendance_stats?date=${dateStr}`);
-              if (response.ok) {
-                const recentStats = await response.json();
-                if (recentStats.total_entries > 0) {
-                  setLocalStats(recentStats);
-                  if (onStatsUpdate) {
-                    onStatsUpdate(recentStats);
-                  }
-                  return;
-                }
-              }
-            }
-          }
-          
-          // Use today's stats (even if zero)
+          // Always use today's stats (even if zero) - analytics reset daily
           setLocalStats(todayStats);
           if (onStatsUpdate) {
             onStatsUpdate(todayStats);
@@ -1325,7 +1323,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const startNoFaceDetectionCheck = () => {
     // Since we already recognized the face, we just wait for either:
     // 1. ID scan (handled by handleRFIDDetected)
-    // 2. Timeout (10 seconds - handled by faceTimeoutRef)
+    // 2. Timeout (5 seconds - handled by faceTimeoutRef)
     // 
     // The "no face for 2 seconds" check is now disabled to prevent 
     // continuous API calls that update analytics
@@ -1410,13 +1408,13 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         setFaceScanned(true);
         setScannedUserName(userName);
         
-        // FLEXIBLE MODE: Auto-reset after 10 seconds if no ID is scanned
+        // FLEXIBLE MODE: Auto-reset after 5 seconds if no ID is scanned
         // This allows the next person to scan their face if current person doesn't scan ID
         if (faceTimeoutRef.current) {
           clearTimeout(faceTimeoutRef.current);
         }
         faceTimeoutRef.current = setTimeout(() => {
-          console.log('⏰ Face recognition timeout (10s) - resetting for next person');
+          console.log('⏰ Face recognition timeout (5s) - resetting for next person');
           window.faceRecognitionResult = null;
           setFaceScanned(false);
           setScannedUserName('');
@@ -1429,7 +1427,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
               startContinuousFaceRecognition(video);
             }
           }
-        }, 10000); // 10 seconds timeout
+        }, 5000); // 5 seconds timeout
         
         // NEW: Start checking if face moves away (no face detected for 2 seconds)
         startNoFaceDetectionCheck();
@@ -1817,6 +1815,14 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         onClose={handleClosePDFPreview}
         pdfBlob={pdfBlob}
         filename={pdfFilename}
+      />
+      
+      {/* Success Modal */}
+      <SuccessModal 
+        isOpen={showSuccessModal}
+        onClose={() => setShowSuccessModal(false)}
+        title="Registration Successful"
+        message={successMessage}
       />
 
       {registerModalOpen && (

@@ -450,32 +450,88 @@ def export_logs_as_pdf(db: Session = Depends(get_db)):
     
     # Get styles
     styles = getSampleStyleSheet()
+    
+    # University header styles (matching grading sheet design)
+    university_style = ParagraphStyle(
+        'UniversityHeader',
+        parent=styles['Normal'],
+        fontSize=16,
+        fontName='Times-Bold',
+        spaceAfter=8,
+        alignment=TA_CENTER,
+        textColor=colors.black
+    )
+    
+    location_style = ParagraphStyle(
+        'LocationHeader',
+        parent=styles['Normal'],
+        fontSize=12,
+        fontName='Times-Roman',
+        spaceAfter=20,
+        alignment=TA_CENTER,
+        textColor=colors.black
+    )
+    
     title_style = ParagraphStyle(
         'CustomTitle',
         parent=styles['Heading1'],
-        fontSize=20,
+        fontSize=14,
+        fontName='Times-Bold',
         spaceAfter=30,
         alignment=TA_CENTER,
-        textColor=colors.HexColor('#1e293b')
+        textColor=colors.black
     )
     
     section_style = ParagraphStyle(
         'SectionTitle',
         parent=styles['Heading2'],
-        fontSize=14,
+        fontSize=12,
+        fontName='Times-Bold',
         spaceAfter=15,
         spaceBefore=20,
-        textColor=colors.HexColor('#3b82f6')
+        textColor=colors.black
     )
+    
+    # Report info and summary styles (serif font)
+    report_info_style = ParagraphStyle(
+        'ReportInfo',
+        parent=styles['Normal'],
+        fontSize=10,
+        fontName='Times-Roman',
+        alignment=TA_LEFT,
+        textColor=colors.black
+    )
+    
+    summary_style = ParagraphStyle(
+        'Summary',
+        parent=styles['Normal'],
+        fontSize=10,
+        fontName='Times-Roman',
+        alignment=TA_LEFT,
+        textColor=colors.black
+    )
+    
+    no_data_style = ParagraphStyle(
+        'NoData',
+        parent=styles['Normal'],
+        fontSize=10,
+        fontName='Times-Roman',
+        alignment=TA_LEFT,
+        textColor=colors.black
+    )
+    
+    # University header
+    university_header = Paragraph("FATHER SATURNINO URIOS UNIVERSITY", university_style)
+    location_header = Paragraph("Butuan City, Caraga, Philippines", location_style)
     
     # Title
     title = Paragraph("COMPLETE AUDIT LOG REPORT", title_style)
     
     # Report info
     report_info = Paragraph(f"<b>Generated on:</b> {datetime.now().strftime('%B %d, %Y at %I:%M:%S %p')}", 
-                           styles['Normal'])
+                           report_info_style)
     
-    elements = [title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch)]
+    elements = [university_header, location_header, title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch)]
     
     # ATTENDANCE LOGS SECTION
     attendance_title = Paragraph("ATTENDANCE LOGS", section_style)
@@ -484,7 +540,7 @@ def export_logs_as_pdf(db: Session = Depends(get_db)):
     logs = db.query(models.AttendanceLog).order_by(models.AttendanceLog.time_in.desc()).all()
     
     if not logs:
-        no_attendance = Paragraph("<b>No attendance records found.</b>", styles['Normal'])
+        no_attendance = Paragraph("<b>No attendance records found.</b>", no_data_style)
         elements.append(no_attendance)
     else:
         # Create attendance table data
@@ -509,17 +565,18 @@ def export_logs_as_pdf(db: Session = Depends(get_db)):
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#3b82f6')),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Times-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 9),
             ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
             ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
             ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ('FONTSIZE', (0, 1), (-1, -1), 7),
+            ('FONTNAME', (0, 1), (-1, -1), 'Times-Roman'),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
         ]))
         
-        attendance_summary = Paragraph(f"<b>Total Attendance Records:</b> {len(logs)}", styles['Normal'])
+        attendance_summary = Paragraph(f"<b>Total Attendance Records:</b> {len(logs)}", summary_style)
         elements.extend([attendance_summary, Spacer(1, 0.1*inch), attendance_table])
     
     # Add page break before failed scans section
@@ -532,7 +589,7 @@ def export_logs_as_pdf(db: Session = Depends(get_db)):
     failed_scans = db.query(models.FailedScan).join(models.FailureType, models.FailedScan.failure_type_id == models.FailureType.id, isouter=True).order_by(models.FailedScan.timestamp.desc()).all()
     
     if not failed_scans:
-        no_failed = Paragraph("<b>No failed scan records found.</b>", styles['Normal'])
+        no_failed = Paragraph("<b>No failed scan records found.</b>", no_data_style)
         elements.append(no_failed)
     else:
         # Create failed scans table data
@@ -553,17 +610,18 @@ def export_logs_as_pdf(db: Session = Depends(get_db)):
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#dc2626')),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Times-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 9),
             ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
             ('BACKGROUND', (0, 1), (-1, -1), colors.HexColor('#fef2f2')),
             ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ('FONTSIZE', (0, 1), (-1, -1), 7),
+            ('FONTNAME', (0, 1), (-1, -1), 'Times-Roman'),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#fef2f2')]),
         ]))
         
-        failed_summary = Paragraph(f"<b>Total Failed Scans:</b> {len(failed_scans)}", styles['Normal'])
+        failed_summary = Paragraph(f"<b>Total Failed Scans:</b> {len(failed_scans)}", summary_style)
         elements.extend([failed_summary, Spacer(1, 0.1*inch), failed_table])
     
     # Build PDF
@@ -583,28 +641,83 @@ def export_attendance_logs_pdf(db: Session = Depends(get_db)):
     
     # Get styles
     styles = getSampleStyleSheet()
+    
+    # University header styles (matching grading sheet design)
+    university_style = ParagraphStyle(
+        'UniversityHeader',
+        parent=styles['Normal'],
+        fontSize=16,
+        fontName='Times-Bold',
+        spaceAfter=8,
+        alignment=TA_CENTER,
+        textColor=colors.black
+    )
+    
+    location_style = ParagraphStyle(
+        'LocationHeader',
+        parent=styles['Normal'],
+        fontSize=12,
+        fontName='Times-Roman',
+        spaceAfter=20,
+        alignment=TA_CENTER,
+        textColor=colors.black
+    )
+    
     title_style = ParagraphStyle(
         'CustomTitle',
         parent=styles['Heading1'],
-        fontSize=18,
+        fontSize=14,
+        fontName='Times-Bold',
         spaceAfter=30,
         alignment=TA_CENTER,
-        textColor=colors.HexColor('#1e293b')
+        textColor=colors.black
     )
+    
+    # Report info and summary styles (serif font)
+    report_info_style = ParagraphStyle(
+        'ReportInfo',
+        parent=styles['Normal'],
+        fontSize=10,
+        fontName='Times-Roman',
+        alignment=TA_LEFT,
+        textColor=colors.black
+    )
+    
+    summary_style = ParagraphStyle(
+        'Summary',
+        parent=styles['Normal'],
+        fontSize=10,
+        fontName='Times-Roman',
+        alignment=TA_LEFT,
+        textColor=colors.black
+    )
+    
+    no_data_style = ParagraphStyle(
+        'NoData',
+        parent=styles['Normal'],
+        fontSize=10,
+        fontName='Times-Roman',
+        alignment=TA_CENTER,
+        textColor=colors.black
+    )
+    
+    # University header
+    university_header = Paragraph("FATHER SATURNINO URIOS UNIVERSITY", university_style)
+    location_header = Paragraph("Butuan City, Caraga, Philippines", location_style)
     
     # Title
     title = Paragraph("ATTENDANCE LOGS REPORT", title_style)
     
     # Report info
     report_info = Paragraph(f"<b>Generated on:</b> {datetime.now().strftime('%B %d, %Y at %I:%M:%S %p')}", 
-                           styles['Normal'])
+                           report_info_style)
     
     # Get attendance logs
     logs = db.query(models.AttendanceLog).order_by(models.AttendanceLog.time_in.desc()).all()
     
     if not logs:
-        no_data = Paragraph("<b>No attendance records found.</b>", styles['Normal'])
-        elements = [title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), no_data]
+        no_data = Paragraph("<b>No attendance records found.</b>", no_data_style)
+        elements = [university_header, location_header, title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), no_data]
     else:
         # Create table data
         table_data = [['Log ID', 'Full Name', 'ID Number', 'Role', 'Department', 'Date', 'Time In', 'Time Out']]
@@ -628,20 +741,21 @@ def export_attendance_logs_pdf(db: Session = Depends(get_db)):
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#3b82f6')),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Times-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 10),
             ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
             ('BACKGROUND', (0, 1), (-1, -1), colors.beige),
             ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ('FONTSIZE', (0, 1), (-1, -1), 8),
+            ('FONTNAME', (0, 1), (-1, -1), 'Times-Roman'),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f8fafc')]),
         ]))
         
         # Summary
-        summary = Paragraph(f"<b>Total Records:</b> {len(logs)}", styles['Normal'])
+        summary = Paragraph(f"<b>Total Records:</b> {len(logs)}", summary_style)
         
-        elements = [title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), summary, Spacer(1, 0.2*inch), table]
+        elements = [university_header, location_header, title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), summary, Spacer(1, 0.2*inch), table]
     
     # Build PDF
     doc.build(elements)
@@ -660,28 +774,83 @@ def export_failed_scans_pdf(db: Session = Depends(get_db)):
     
     # Get styles
     styles = getSampleStyleSheet()
+    
+    # University header styles (matching grading sheet design)
+    university_style = ParagraphStyle(
+        'UniversityHeader',
+        parent=styles['Normal'],
+        fontSize=16,
+        fontName='Times-Bold',
+        spaceAfter=8,
+        alignment=TA_CENTER,
+        textColor=colors.black
+    )
+    
+    location_style = ParagraphStyle(
+        'LocationHeader',
+        parent=styles['Normal'],
+        fontSize=12,
+        fontName='Times-Roman',
+        spaceAfter=20,
+        alignment=TA_CENTER,
+        textColor=colors.black
+    )
+    
     title_style = ParagraphStyle(
         'CustomTitle',
         parent=styles['Heading1'],
-        fontSize=18,
+        fontSize=14,
+        fontName='Times-Bold',
         spaceAfter=30,
         alignment=TA_CENTER,
-        textColor=colors.HexColor('#dc2626')
+        textColor=colors.black
     )
+    
+    # Report info and summary styles (serif font)
+    report_info_style = ParagraphStyle(
+        'ReportInfo',
+        parent=styles['Normal'],
+        fontSize=10,
+        fontName='Times-Roman',
+        alignment=TA_LEFT,
+        textColor=colors.black
+    )
+    
+    summary_style = ParagraphStyle(
+        'Summary',
+        parent=styles['Normal'],
+        fontSize=10,
+        fontName='Times-Roman',
+        alignment=TA_LEFT,
+        textColor=colors.black
+    )
+    
+    no_data_style = ParagraphStyle(
+        'NoData',
+        parent=styles['Normal'],
+        fontSize=10,
+        fontName='Times-Roman',
+        alignment=TA_CENTER,
+        textColor=colors.black
+    )
+    
+    # University header
+    university_header = Paragraph("FATHER SATURNINO URIOS UNIVERSITY", university_style)
+    location_header = Paragraph("Butuan City, Caraga, Philippines", location_style)
     
     # Title
     title = Paragraph("FAILED SCANS REPORT", title_style)
     
     # Report info
     report_info = Paragraph(f"<b>Generated on:</b> {datetime.now().strftime('%B %d, %Y at %I:%M:%S %p')}", 
-                           styles['Normal'])
+                           report_info_style)
     
     # Get failed scans
     failed_scans = db.query(models.FailedScan).join(models.FailureType, models.FailedScan.failure_type_id == models.FailureType.id, isouter=True).order_by(models.FailedScan.timestamp.desc()).all()
     
     if not failed_scans:
-        no_data = Paragraph("<b>No failed scan records found.</b>", styles['Normal'])
-        elements = [title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), no_data]
+        no_data = Paragraph("<b>No failed scan records found.</b>", no_data_style)
+        elements = [university_header, location_header, title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), no_data]
     else:
         # Create table data
         table_data = [['Scan ID', 'Scanned ID', 'Failure Type', 'Failure Reason', 'Timestamp']]
@@ -701,20 +870,21 @@ def export_failed_scans_pdf(db: Session = Depends(get_db)):
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#dc2626')),
             ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
             ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-            ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+            ('FONTNAME', (0, 0), (-1, 0), 'Times-Bold'),
             ('FONTSIZE', (0, 0), (-1, 0), 10),
             ('BOTTOMPADDING', (0, 0), (-1, 0), 12),
             ('BACKGROUND', (0, 1), (-1, -1), colors.HexColor('#fef2f2')),
             ('GRID', (0, 0), (-1, -1), 1, colors.black),
             ('FONTSIZE', (0, 1), (-1, -1), 8),
+            ('FONTNAME', (0, 1), (-1, -1), 'Times-Roman'),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#fef2f2')]),
         ]))
         
         # Summary
-        summary = Paragraph(f"<b>Total Failed Scans:</b> {len(failed_scans)}", styles['Normal'])
+        summary = Paragraph(f"<b>Total Failed Scans:</b> {len(failed_scans)}", summary_style)
         
-        elements = [title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), summary, Spacer(1, 0.2*inch), table]
+        elements = [university_header, location_header, title, Spacer(1, 0.2*inch), report_info, Spacer(1, 0.3*inch), summary, Spacer(1, 0.2*inch), table]
     
     # Build PDF
     doc.build(elements)
@@ -1323,7 +1493,7 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
         return {"status": "FAIL_SYSTEM_ERROR", "message": "Face recognition system error"}
     
     # If no face was recognized
-    if not recognized_user:
+    if not recognized_user: 
         # IMPORTANT: Distinguish between "poor scan quality" vs "definitely not in database"
         # Very narrow gray zone (0.85-0.95) - only for slight repositioning
         # Show "Face Not Recognized" for distances > 0.95 (not in database)
@@ -1684,8 +1854,8 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
             # During delay period: send stats but don't process faces
             today = date.today()
             total_entries_today = db.query(models.AttendanceLog).filter(models.AttendanceLog.log_date == today).count()
-            student_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == 'Student').count()
-            staff_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == 'Staff').count()
+            student_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == models.RoleEnum.student).count()
+            staff_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == models.RoleEnum.staff).count()
             failed_scans_today = db.query(models.FailedScan).filter(
                 models.FailedScan.timestamp >= datetime.combine(today, datetime.min.time()),
                 models.FailedScan.timestamp < datetime.combine(today + timedelta(days=1), datetime.min.time())
@@ -1745,8 +1915,8 @@ def recognition_thread_worker(loop: asyncio.AbstractEventLoop, websocket: WebSoc
                         latest_scan_data = {"full_name": user.full_name, "id_no": user.id_no, "image_path": user.image_path, "role": user.role.value, "department": user.department.name if user.department else "Unknown", "status": status_message, "log_time": log_time}
             today = date.today()
             total_entries_today = db.query(models.AttendanceLog).filter(models.AttendanceLog.log_date == today).count()
-            student_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == 'Student').count()
-            staff_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == 'Staff').count()
+            student_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == models.RoleEnum.student).count()
+            staff_entries_today = db.query(models.AttendanceLog).join(models.User).filter(models.AttendanceLog.log_date == today, models.User.role == models.RoleEnum.staff).count()
             
             # Get failed scans count for today
             failed_scans_today = db.query(models.FailedScan).filter(

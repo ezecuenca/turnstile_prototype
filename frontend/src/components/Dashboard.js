@@ -18,8 +18,22 @@ function Dashboard({ onLogout }) {
   };
   const [recognition, setRecognition] = useState(null);
   const [dateTime, setDateTime] = useState(new Date().toLocaleString());
+  const [showSuccessNotification, setShowSuccessNotification] = useState(false);
   const ws = useRef(null);
   const recognitionTimer = useRef(null);
+
+  useEffect(() => {
+    // Check if we should show login success notification
+    const showLoginSuccess = sessionStorage.getItem('showLoginSuccess');
+    if (showLoginSuccess === 'true') {
+      setShowSuccessNotification(true);
+      sessionStorage.removeItem('showLoginSuccess');
+      // Auto-hide after 2 seconds
+      setTimeout(() => {
+        setShowSuccessNotification(false);
+      }, 1000);
+    }
+  }, []);
 
   useEffect(() => {
     if (ws.current) return;
@@ -83,6 +97,12 @@ function Dashboard({ onLogout }) {
 
   return (
     <div className="app-wrapper">
+      {showSuccessNotification && (
+        <div className="login-success-notification">
+          <i className="fas fa-check-circle"></i>
+          <span>Logged in successfully!</span>
+        </div>
+      )}
       <Sidebar />
       <div className="main-container">
         {/* The onLogout function is passed down to the Header component */}

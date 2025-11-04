@@ -3,7 +3,7 @@
 .sidebar {
   padding-top: 55px;
   width: 60px;
-  background: #144272;
+  background: linear-gradient(180deg, #0A2647 0%, #144272 50%, #2C74B3 100%);
   padding-bottom: 15px;
   padding-left: 0;
   padding-right: 0;
@@ -13,17 +13,42 @@
   flex-shrink: 0;
   position: relative;
   z-index: 1;
+  box-shadow: 2px 0 10px rgba(0, 0, 0, 0.1);
 }
 
 .sidebar .icon {
-  width: 59px;
+  width: 60px;
   height: 70px;
-  background-color: #2C74B3;
+  background: linear-gradient(135deg, #2C74B3 0%, #1e5a8a 100%);
   color: white;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 0px;
-  font-size: 14px;
   cursor: pointer;
-  transition: background-color 0.2s;
+  transition: all 0.3s ease;
+  box-shadow: 0 2px 8px rgba(44, 116, 179, 0.3);
+  margin: 0;
+  padding: 0;
+  position: relative;
+}
+
+.sidebar .icon i {
+  font-size: 22px;
+  line-height: 1;
+  margin: 0;
+  padding: 0;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.sidebar .icon:hover {
+  background: linear-gradient(135deg, #3a8fd9 0%, #2C74B3 100%);
+  box-shadow: 0 4px 12px rgba(44, 116, 179, 0.4);
+}
+
+.sidebar .icon:hover i {
+  transform: translate(-50%, -50%);
 }
