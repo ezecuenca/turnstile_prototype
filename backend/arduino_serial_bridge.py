@@ -78,7 +78,8 @@ class ArduinoSerialBridge:
             self.serial_port = serial.Serial(
                 port=self.arduino_port,
                 baudrate=ARDUINO_BAUD_RATE,
-                timeout=1
+                timeout=1,
+                write_timeout=2  # Prevent indefinite blocking on write
             )
             
             # Wait for Arduino to reset and initialize
@@ -112,16 +113,30 @@ class ArduinoSerialBridge:
             self.serial_port.close()
             print("🔌 Arduino disconnected")
     
-    def send_command(self, command: str):
-        """Send command to Arduino"""
+    def send_command(self, command: str, max_retries: int = 3):
+        """Send command to Arduino with retry logic"""
         if self.serial_port and self.serial_port.is_open:
-            try:
-                self.serial_port.write(f"{command}\n".encode('utf-8'))
-                print(f"📤 Sent to Arduino: {command}")
-                return True
-            except Exception as e:
-                print(f"❌ Error sending command to Arduino: {e}")
-                return False
+            for attempt in range(max_retries):
+                try:
+                    # Clear output buffer if it's getting full
+                    if self.serial_port.out_waiting > 50:
+                        time.sleep(0.1)  # Brief pause to let Arduino catch up
+                    
+                    self.serial_port.write(f"{command}\n".encode('utf-8'))
+                    print(f"📤 Sent to Arduino: {command}")
+                    return True
+                    
+                except serial.SerialTimeoutException:
+                    if attempt < max_retries - 1:
+                        print(f"⚠️ Write timeout, retrying ({attempt + 1}/{max_retries})...")
+                        time.sleep(0.2)  # Brief delay before retry
+                    else:
+                        print(f"❌ Write timeout after {max_retries} attempts: {command}")
+                        return False
+                        
+                except Exception as e:
+                    print(f"❌ Error sending command to Arduino: {e}")
+                    return False
         return False
     
     def read_arduino(self):

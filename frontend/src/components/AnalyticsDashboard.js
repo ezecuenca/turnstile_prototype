@@ -7,7 +7,6 @@ import RFIDScanner from './RFIDScanner';
 import AuditRetentionModal from './AuditRetentionModal';
 import ExportModal from './ExportModal';
 import PDFPreviewModal from './PDFPreviewModal';
-import SuccessModal from './SuccessModal';
 import './AnalyticsDashboard.css';
 
 function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
@@ -40,8 +39,7 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
   const [pdfBlob, setPdfBlob] = useState(null);
   const [pdfFilename, setPdfFilename] = useState('');
   
-  const [showSuccessModal, setShowSuccessModal] = useState(false);
-  const [successMessage, setSuccessMessage] = useState('');
+  const [showRegistrationSuccess, setShowRegistrationSuccess] = useState(false);
   
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
@@ -236,7 +234,9 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
       if (!res.ok || !responseData.success) {
         // Show specific error message from backend
         const errorMsg = responseData.error || 'Registration failed.';
-        if (errorMsg.includes('RFID UID already assigned')) {
+        if (errorMsg.includes('User with this name is already registered')) {
+          setRegisterError('This user is already registered in the system. Please use a different name or delete the existing user first.');
+        } else if (errorMsg.includes('RFID UID already assigned')) {
           setRegisterError('This RFID card is already assigned. Please use a different card.');
         } else if (errorMsg.includes('Duplicate ID number')) {
           setRegisterError('This ID number is already registered in the system.');
@@ -247,11 +247,15 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
       }
       
       // Success!
-      setSuccessMessage('✅ User registered successfully!');
-      setShowSuccessModal(true);
+      setShowRegistrationSuccess(true);
       closeRegisterModal();
       fetchUsers();
       fetchCurrentStats(); // Ensure the new user counts show up
+      
+      // Auto-hide notification after 2 seconds
+      setTimeout(() => {
+        setShowRegistrationSuccess(false);
+      }, 2000);
     } catch (e) {
       setRegisterError('Error: ' + e.message);
     }
@@ -1817,13 +1821,13 @@ function AnalyticsDashboard({ stats, recognition, dateTime, onStatsUpdate }) {
         filename={pdfFilename}
       />
       
-      {/* Success Modal */}
-      <SuccessModal 
-        isOpen={showSuccessModal}
-        onClose={() => setShowSuccessModal(false)}
-        title="Registration Successful"
-        message={successMessage}
-      />
+      {/* Registration Success Notification */}
+      {showRegistrationSuccess && (
+        <div className="login-success-notification">
+          <i className="fas fa-check-circle"></i>
+          <span>User registered successfully!</span>
+        </div>
+      )}
 
       {registerModalOpen && (
         <div className="modal-backdrop">

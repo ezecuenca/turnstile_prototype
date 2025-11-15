@@ -78,7 +78,7 @@ def automated_cleanup_task():
     try:
         db = SessionLocal()
         retention_days = get_retention_days()
-        cutoff_date = datetime.now() + timedelta(days=retention_days)
+        cutoff_date = datetime.now() - timedelta(days=retention_days)
         
         # Count logs to be deleted
         old_attendance_logs = db.query(models.AttendanceLog).filter(
@@ -899,9 +899,9 @@ async def get_audit_retention_info(db: Session = Depends(get_db)):
     try:
         # Get current retention period
         retention_days = get_retention_days()
-        cutoff_date = datetime.now() + timedelta(days=retention_days)
+        cutoff_date = datetime.now() - timedelta(days=retention_days)
         
-        # Count logs within retention period
+        # Count logs within retention period (recent logs to keep)
         recent_attendance_logs = db.query(models.AttendanceLog).filter(
             models.AttendanceLog.time_in >= cutoff_date
         ).count()
@@ -910,7 +910,7 @@ async def get_audit_retention_info(db: Session = Depends(get_db)):
             models.FailedScan.timestamp >= cutoff_date
         ).count()
         
-        # Count logs beyond retention period
+        # Count logs beyond retention period (old logs to delete)
         old_attendance_logs = db.query(models.AttendanceLog).filter(
             models.AttendanceLog.time_in < cutoff_date
         ).count()
@@ -945,7 +945,7 @@ async def cleanup_old_logs(db: Session = Depends(get_db)):
     try:
         # Get current retention period
         retention_days = get_retention_days()
-        cutoff_date = datetime.now() + timedelta(days=retention_days)
+        cutoff_date = datetime.now() - timedelta(days=retention_days)
         
         # Count logs to be deleted
         old_attendance_logs = db.query(models.AttendanceLog).filter(
@@ -1606,6 +1606,8 @@ async def verify_face_first(image: UploadFile = File(...), id_no: str = Form(Non
         
         # Send SUCCESS command to Arduino via WebSocket (open gate, green LED)
         await broadcast_to_arduino("SUCCESS")
+        # Delay to let Arduino process SUCCESS (LED, beep) before sending OPEN_GATE
+        await asyncio.sleep(0.5)
         await broadcast_to_arduino("OPEN_GATE")
         
         return {
@@ -1965,6 +1967,9 @@ async def websocket_endpoint(websocket: WebSocket, db: Session = Depends(get_db)
             elif data == "RFID_CLIENT_CONNECTED":
                 print("RFID client connected successfully!")
                 await websocket.send_text("RFID_CLIENT_ACK")
+            elif data == "ping":
+                # Respond to keepalive ping
+                await websocket.send_text("pong")
             elif data == "pong":
                 print("Received pong from client")
     except Exception as e:
@@ -2147,7 +2152,15 @@ async def register_user(
     Now supports image upload for face recognition.
     """
     try:
-        # Check duplicate id_no or RFID
+        # CRITICAL FIX: Strip whitespace from all inputs to prevent mismatch issues
+        full_name = full_name.strip()
+        id_no = id_no.strip()
+        department = department.strip()
+        rfid_uid = rfid_uid.strip()
+        
+        # Check duplicate full_name, id_no, or RFID
+        if db.query(models.User).filter(models.User.full_name == full_name).first():
+            return {"success": False, "error": "User with this name is already registered"}
         if db.query(models.User).filter(models.User.id_no == id_no).first():
             return {"success": False, "error": "Duplicate ID number"}
         if db.query(models.User).filter(models.User.rfid_uid == rfid_uid).first():
